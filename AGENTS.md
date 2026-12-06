@@ -11,8 +11,16 @@ the repository contains and how it is used.
   task files. Only files Rally requires to be separate (e.g. Heat templates)
   live elsewhere.
 - Users copy the template to `kolla-single-full.yaml.jinja` (git-ignored)
-  and run the copy. Make task changes in the template; never edit or rely on
-  a user's copy. Docs and examples run the copy.
+  and run the copy; it is the file their runs use, and it may hold their own
+  values (image, flavor, sizes). Docs and examples run the copy.
+- Which file to change:
+  - A problem in or a change to the user's run (values, sizes, a failure
+    caused by their image or cloud): change the copy, keeping the user's
+    other values. Do not touch the template.
+  - A change every user needs (scenarios, a fix to how the task uses
+    Rally, the repository's defaults): change the template. Tell the user
+    to apply it to their copy too; do not overwrite their copy.
+  - If it is unclear which one is meant, ask before editing.
 - The task is not limited to single-node clouds. Limits of the current test
   cloud (e.g. one compute host) are facts about that environment, not design
   goals; describe them as such.
@@ -41,8 +49,8 @@ the repository contains and how it is used.
   rally-openstack 4.1.0 and rally 5.2.0), not other versions or memory. When
   they change, re-check the version notes in the READMEs and the task header.
 - Validate every task change with
-  `rally --plugin-paths plugins task validate kolla-single-full.yaml.jinja.template`
-  before reporting it done. Validation does not prove a run succeeds; say what was not run.
+  `rally --plugin-paths plugins task validate <changed file>` (the template,
+  the copy, or both) before reporting it done. Validation does not prove a run succeeds; say what was not run.
 - Task arguments: use `x or default` for values and `x | default(...)` for
   booleans, so that an explicit `false` is kept.
 - `scripts/rally-task`: `start`/`restart` must always be explicit. Commands
