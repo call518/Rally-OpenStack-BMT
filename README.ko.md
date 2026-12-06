@@ -13,6 +13,7 @@
 | `scripts/rally-task` | 선택 사항인 편의용 wrapper ([rally-task](#rally-task-선택-사항) 참고) |
 | `env.yaml.template` | Rally environment spec 샘플 |
 | `rally.conf.template` | Rally 설정 샘플 (database 위치) |
+| `img/` | 이 README에 쓰인 report 스크린샷 |
 
 `env.yaml`(인증 정보), `rally.sqlite`, `index.html`은 git에서
 제외됩니다. `env*.yaml` 형식의 추가 environment spec(예: `env.prod.yaml`)도
@@ -172,6 +173,37 @@ rally task trends <uuid> <uuid> ... --out trends.html
 
 Baseline이 생기면 workload의 `sla`에 소요 시간 기준(`max_avg_duration`,
 `max_seconds_per_iteration`)을 추가할 수 있습니다.
+
+### Report 예시
+
+이 task를 기본 인자로 실행한 결과입니다.
+
+**Task overview**: workload마다 소요 시간, 반복 횟수, 오류 수, SLA 결과(✔ 또는 ✖)가
+한 줄로 표시됩니다. 왼쪽 메뉴에서 workload를 선택하면 상세 화면이 열립니다.
+
+![Task overview](img/report-task-overview.png)
+
+**Workload의 Overview 탭**: `perf_times` 20, `perf_concurrency` 4인 `[P]` workload
+`NovaServers.boot_and_delete_server`입니다.
+
+- Load duration 49.7초는 20회 반복에 걸린 시간이고, Full duration 63.0초는
+  context 준비와 정리(여기서는 임시 network) 시간까지 포함합니다.
+- SLA `failure_rate` 통과: 20회 중 실패 0회.
+- Total durations: 서버 부팅은 중앙값 6.7초, 95%ile 8.9초, 서버 삭제는 중앙값
+  2.4초가 걸렸습니다.
+- Load Profile: 실행 시간 대부분 동안 4개 반복이 동시에 실행되어
+  `perf_concurrency`와 일치합니다.
+
+![Workload overview](img/report-workload-overview.png)
+
+**Workload의 Details 탭**: 반복마다 atomic action별 소요 시간과 전체 대비 비율
+(`nova.boot_server` 75%, `nova.delete_server` 25%)이 표시됩니다. 어떤 API 호출이
+느린지 찾을 때 사용합니다.
+
+![Workload details](img/report-workload-details.png)
+
+실패한 workload에는 **Failures** 탭이 추가되어, 실패한 반복마다 오류 유형과
+메시지가 표시됩니다.
 
 ## 테스트 범위
 

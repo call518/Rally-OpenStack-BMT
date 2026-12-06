@@ -13,6 +13,7 @@ and run against a Kolla-Ansible cloud (environment `OpenStack-Kolla-Single`).
 | `scripts/rally-task` | Optional convenience wrapper (see [rally-task](#rally-task-optional)) |
 | `env.yaml.template` | Sample Rally environment spec |
 | `rally.conf.template` | Sample Rally configuration (database location) |
+| `img/` | Report screenshots used in this README |
 
 `env.yaml` (credentials), `rally.sqlite` and `index.html` are
 git-ignored. Additional environment specs named `env*.yaml` (e.g.
@@ -175,6 +176,37 @@ rally task trends <uuid> <uuid> ... --out trends.html
 
 Once a baseline exists, duration limits can be added to a workload's `sla`
 (`max_avg_duration`, `max_seconds_per_iteration`).
+
+### Example report
+
+From a run of this task with the default arguments.
+
+**Task overview**: one row per workload with its durations, iteration count,
+errors and SLA result (✔ or ✖). Select a workload in the left menu to open it.
+
+![Task overview](img/report-task-overview.png)
+
+**Workload, Overview tab**: `NovaServers.boot_and_delete_server`, a `[P]`
+workload with `perf_times` 20 and `perf_concurrency` 4.
+
+- Load duration 49.7 s is the time of the 20 iterations; Full duration 63.0 s
+  also includes context setup and cleanup (here the temporary network).
+- SLA `failure_rate` passed: 0 of 20 iterations failed.
+- Total durations: booting a server took 6.7 s (median) and 8.9 s (95%ile);
+  deleting it 2.4 s (median).
+- Load Profile: 4 iterations ran in parallel for most of the run, matching
+  `perf_concurrency`.
+
+![Workload overview](img/report-workload-overview.png)
+
+**Workload, Details tab**: each atomic action per iteration and its share of
+the total time (`nova.boot_server` 75%, `nova.delete_server` 25%). Use it to
+find which API call is slow.
+
+![Workload details](img/report-workload-details.png)
+
+A failed workload also has a **Failures** tab with the error type and message
+of each failed iteration.
 
 ## Coverage
 

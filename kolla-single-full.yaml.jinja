@@ -340,7 +340,9 @@ subtasks:
             flavor: {name: "{{flavor_name}}"}
             description: "rally updated"
         runner: {constant: {times: 1, concurrency: 1}}
-        contexts: {network: {}}
+        # Minimum compute API microversion for server descriptions (2.19, Mitaka).
+        # Not the cloud's version: any cloud with a higher max version accepts it.
+        contexts: {network: {}, api_versions: {nova: {version: "2.19"}}}
         sla: {failure_rate: {max: 0}}
       - description: "[F] boot with a keypair"
         scenario:
@@ -356,6 +358,8 @@ subtasks:
             image: {name: "{{image_name}}"}
             flavor: {name: "{{flavor_name}}"}
             subnet_cidr_start: "10.8.0.0/24"
+            network_create_args: {}
+            subnet_create_args: {}
         runner: {constant: {times: 1, concurrency: 1}}
         contexts: {network: {}}
         sla: {failure_rate: {max: 0}}
@@ -367,7 +371,9 @@ subtasks:
             volume_size: 1
             new_volume_size: 2
         runner: {constant: {times: 1, concurrency: 1}}
-        contexts: {network: {}}
+        # Minimum block storage API microversion for extending an in-use volume
+        # (3.42, Pike). Not the cloud's version: any newer cloud accepts it.
+        contexts: {network: {}, api_versions: {cinder: {version: "3.42"}}}
         sla: {failure_rate: {max: 0}}
       - description: "[F] boot from a volume snapshot"
         scenario:
@@ -384,6 +390,7 @@ subtasks:
             image: {name: "{{image_name}}"}
             flavor: {name: "{{flavor_name}}"}
             count: {{multi_boot_count}}
+            auto_assign_nic: true
         runner: {constant: {times: {{multi_boot_times}}, concurrency: 1}}
         contexts: {network: {}}
         sla: {failure_rate: {max: 0}}
@@ -523,7 +530,10 @@ subtasks:
             create_provider: luks
             create_cipher: aes-xts-plain64
             create_key_size: 256
+            update_provider: luks
+            update_cipher: aes-xts-plain64
             update_key_size: 512
+            update_control_location: front-end
         runner: {constant: {times: 1, concurrency: 1}}
         contexts: {volume_types: ["rally-ctx-encryption-type"]}
         sla: {failure_rate: {max: 0}}
