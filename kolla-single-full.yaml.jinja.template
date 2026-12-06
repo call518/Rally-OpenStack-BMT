@@ -1,0 +1,1070 @@
+{#
+  OpenStack-Kolla-Single: functional + performance task in one run.
+
+  Covers every service deployed in the cloud that rally-openstack 4.1.0 can
+  test: Keystone, Nova, Cinder, Neutron, Glance, Heat, Octavia, Barbican,
+  Gnocchi and quotas, plus the data plane (boot -> floating IP -> SSH ->
+  metadata -> dd load -> delete). Heat templates are in templates/heat.
+  Read-only API load for every service, Placement included, comes from the
+  custom scenarios in plugins/readonly_api.py: run Rally with
+  "--plugin-paths plugins" (see Run below).
+
+  Workload naming:
+    [F] functional: small iteration count, checks that the API path works.
+    [P] performance: more iterations and concurrency, read the duration tables.
+  Every workload uses SLA failure_rate max 0. No duration thresholds are set:
+  add max_avg_duration / max_seconds_per_iteration after a baseline run.
+
+  Environment assumptions (rally env "OpenStack-Kolla-Single", existing users):
+    - Scenarios run as the env's existing user (admin / project admin).
+      Rally deletes only the resources it created (rally name prefix).
+    - Workloads that boot servers use the "network" context: a temporary
+      network 10.2.0.0/24 + router to the external network per workload.
+    - Quota workloads run in a temporary project (users context), because
+      their cleanup resets quotas to the defaults.
+    - ReadOnlyAPI.* workloads call only list/show APIs as admin; they create
+      nothing.
+    - HeatStacks.create_stack_and_scale POSTs to the heat-api-cfn signed URL,
+      which must be reachable from the host running Rally.
+
+  Switches (pass in --task-args; true runs the workloads, false skips them):
+    enable_keystone, enable_token_validation, enable_nova, enable_cinder,
+    enable_neutron, enable_glance, enable_heat, enable_octavia,
+    enable_barbican, enable_gnocchi, enable_vm_data_plane, enable_quotas,
+    enable_api_read
+      One per subtask, default true. enable_api_read runs the read-only API
+      load (needs the plugin path); each of its workloads also follows the
+      switch of its service (Placement follows enable_nova).
+    enable_nova_aggregate_hosts
+      Default false. NovaAggregates.create_aggregate_add_and_remove_host and
+      create_aggregate_add_host_and_boot_server temporarily add the real
+      compute host to a test aggregate (availability zone "nova", so the
+      host's zone does not change). Running servers are not affected, but if
+      cleanup fails the host stays in the leftover aggregate. Runs only when
+      enable_nova is also true.
+  Disabling every subtask leaves an empty task, which Rally rejects.
+
+  Not covered (intentionally):
+    - Services not deployed in the current test cloud: Designate,
+      Ceilometer, Neutron BGPVPN, trunk extension, Neutron LBaaS v1/v2
+      (Octavia is used instead).
+    - Live/cold migration and resize: need two or more compute hosts; the
+      current test cloud has one.
+    - NeutronNetworks.set_and_clear_router_gateway: creates an external network.
+    - BarbicanContainers.create_and_add: leaves its secret behind.
+    - Barbican asymmetric/certificate orders: need a CA/plugin not verified here.
+    - Aodh alarms: no Rally scenario in rally-openstack 4.1.0.
+    - Scenarios that leave resources behind in rally-openstack 4.1.0:
+      Octavia.*_pools (pool delete is not awaited, so the load balancer
+      cleanup hits 409 and the LB, amphora and network stay) and
+      BarbicanOrders.create_key_and_delete (deletes the order, not the
+      generated secret, and has no cleanup context).
+
+  Cleanup: Rally cleanup failures are only logged as warnings; they do not
+  fail the task or the SLA. Check for leftovers after every run with
+  scripts/rally-cleanup (lists them; --delete removes them). Known causes are
+  in ToDo.md.
+
+  This file is kolla-single-full.yaml.jinja.template, the tracked task.
+  Copy it to kolla-single-full.yaml.jinja (git-ignored) and run the copy;
+  change values with --task-args or in the copy.
+
+  Run (from the repository root, venv activated):
+    rally --plugin-paths plugins task validate kolla-single-full.yaml.jinja
+    rally --plugin-paths plugins task start kolla-single-full.yaml.jinja
+    rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{"perf_times": 40, "perf_concurrency": 6}'
+    rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{"enable_heat": false, "enable_octavia": false}'
+  Without the plugin path, pass '{"enable_api_read": false}'.
+#}
+{% set image_name = image_name or "cirros-0.6.3-x86_64" %}
+{% set flavor_name = flavor_name or "m1.tiny" %}
+{% set image_username = image_username or "cirros" %}
+{% set floating_network = floating_network or "public-external-net" %}
+{% set glance_image_location = glance_image_location or "http://download.cirros-cloud.net/0.6.3/cirros-0.6.3-x86_64-disk.img" %}
+{# Relative to the directory Rally runs in: run from the repository root. #}
+{% set heat_template_dir = heat_template_dir or "templates/heat" %}
+{% set func_times = func_times or 2 %}
+{% set perf_times = perf_times or 20 %}
+{% set perf_concurrency = perf_concurrency or 4 %}
+{# boot_server_from_volume_and_delete keeps every volume (delete_on_termination=0)
+   until the workload cleanup, so its iterations must fit the project's volume
+   quota (20) minus existing volumes. #}
+{% set bfv_times = bfv_times or 15 %}
+{% set api_times = api_times or 100 %}
+{% set api_concurrency = api_concurrency or 10 %}
+{% set lb_times = lb_times or 2 %}
+{% set router_concurrency = router_concurrency or 2 %}
+{% set multi_boot_times = multi_boot_times or 5 %}
+{% set multi_boot_count = multi_boot_count or 4 %}
+{# Switches use "| default()" so that an explicit false is kept. #}
+{% set enable_keystone = enable_keystone | default(true) %}
+{% set enable_token_validation = enable_token_validation | default(true) %}
+{% set enable_nova = enable_nova | default(true) %}
+{% set enable_cinder = enable_cinder | default(true) %}
+{% set enable_neutron = enable_neutron | default(true) %}
+{% set enable_glance = enable_glance | default(true) %}
+{% set enable_heat = enable_heat | default(true) %}
+{% set enable_octavia = enable_octavia | default(true) %}
+{% set enable_barbican = enable_barbican | default(true) %}
+{% set enable_gnocchi = enable_gnocchi | default(true) %}
+{% set enable_vm_data_plane = enable_vm_data_plane | default(true) %}
+{% set enable_quotas = enable_quotas | default(true) %}
+{% set enable_api_read = enable_api_read | default(true) %}
+{% set enable_nova_aggregate_hosts = enable_nova_aggregate_hosts | default(false) %}
+---
+version: 2
+title: OpenStack-Kolla-Single functional and performance suite
+description: >
+  Functional [F] and performance [P] workloads for Keystone, Nova, Cinder,
+  Neutron, Glance, Heat, Octavia, Barbican, Gnocchi, quotas and the VM data
+  plane.
+subtasks:
+
+{% if enable_keystone %}
+  # ------------------------------------------------------------------ Keystone
+  - title: Keystone
+    workloads:
+      - description: "[F] create and list users"
+        scenario:
+          KeystoneBasic.create_and_list_users: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] create, update and delete project"
+        scenario:
+          KeystoneBasic.create_update_and_delete_tenant: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] create user, add roles and list them"
+        scenario:
+          KeystoneBasic.create_add_and_list_user_roles: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] create and delete role"
+        scenario:
+          KeystoneBasic.create_and_delete_role: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] user update, password change, enable/disable"
+        scenario:
+          KeystoneBasic.create_and_update_user:
+            update_user_kwargs: {enabled: false}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          KeystoneBasic.create_user_update_password: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          KeystoneBasic.create_user_set_enabled_and_delete: {enabled: true}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] role assignment add/remove"
+        scenario:
+          KeystoneBasic.add_and_remove_user_role: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] service catalog entry create/delete, get entities"
+        scenario:
+          KeystoneBasic.create_and_delete_service: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          KeystoneBasic.get_entities: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] EC2 credentials create/delete"
+        scenario:
+          KeystoneBasic.create_and_delete_ec2credential: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] token issue"
+        scenario:
+          Authenticate.keystone: {}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] issue and validate user token"
+        scenario:
+          KeystoneBasic.authenticate_user_and_validate_token: {}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_token_validation %}
+  # ------------------------------------------- Token validation per service
+  - title: Service token validation
+    workloads:
+{% for svc in ["nova", "glance", "cinder", "neutron", "heat", "octavia"] %}
+      - description: "[F] {{svc}} accepts a Keystone token"
+        scenario:
+          Authenticate.validate_{{svc}}: {repetitions: 2}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+{% endfor %}
+{% endif %}
+
+{% if enable_nova %}
+  # ---------------------------------------------------------------------- Nova
+  - title: Nova
+    workloads:
+      - description: "[F] list services, hypervisors, availability zones"
+        scenario:
+          NovaServices.list_services: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          NovaHypervisors.list_and_get_hypervisors: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          NovaAvailabilityZones.list_availability_zones: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] flavor, keypair, server group, aggregate CRUD"
+        scenario:
+          NovaFlavors.create_and_delete_flavor: {ram: 512, vcpus: 1, disk: 1}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          NovaKeypair.create_and_delete_keypair: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          NovaServerGroups.create_and_delete_server_group: {policies: ["anti-affinity"]}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          NovaAggregates.create_and_delete_aggregate: {availability_zone: "nova"}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+{% if enable_nova_aggregate_hosts %}
+      - description: "[F] aggregate host membership (enable_nova_aggregate_hosts)"
+        scenario:
+          NovaAggregates.create_aggregate_add_and_remove_host: {availability_zone: "nova"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          NovaAggregates.create_aggregate_add_host_and_boot_server:
+            image: {name: "{{image_name}}"}
+            metadata: {"aggregate_instance_extra_specs:rally_test": "true"}
+            availability_zone: "nova"
+            ram: 512
+            vcpus: 1
+            disk: 1
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+      - description: "[F] server lifecycle actions"
+        scenario:
+          NovaServers.boot_and_bounce_server:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            actions:
+              - stop_start: 1
+              - soft_reboot: 1
+              - hard_reboot: 1
+              - pause_unpause: 1
+              - suspend_resume: 1
+              - lock_unlock: 1
+              - rescue_unrescue: 1
+              - shelve_unshelve: 1
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] rebuild server"
+        scenario:
+          NovaServers.boot_and_rebuild_server:
+            from_image: {name: "{{image_name}}"}
+            to_image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] snapshot server to image and boot from it"
+        scenario:
+          NovaServers.snapshot_server:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] console output and noVNC console URL"
+        scenario:
+          NovaServers.boot_and_get_console_output:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          NovaServers.boot_and_get_console_url:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            console_type: novnc
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] associate and dissociate floating IP"
+        scenario:
+          NovaServers.boot_server_associate_and_dissociate_floating_ip:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            floating_network: "{{floating_network}}"
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] attach two volumes and list attachments"
+        scenario:
+          NovaServers.boot_server_attach_volume_and_list_attachments:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            volume_size: 1
+            volume_num: 2
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] hypervisor statistics, uptime and search"
+        scenario:
+          NovaHypervisors.statistics_hypervisors: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          NovaHypervisors.list_and_get_uptime_hypervisors: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          NovaHypervisors.list_and_search_hypervisors: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] flavor extra specs and private flavor access"
+        scenario:
+          NovaFlavors.create_flavor_and_set_keys:
+            ram: 512
+            vcpus: 1
+            disk: 1
+            extra_specs: {"hw:cpu_policy": "shared"}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          NovaFlavors.create_flavor_and_add_tenant_access: {ram: 512, vcpus: 1, disk: 1, is_public: false}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] update server description"
+        scenario:
+          NovaServers.boot_and_update_server:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            description: "rally updated"
+        runner: {constant: {times: 1, concurrency: 1}}
+        # Minimum compute API microversion for server descriptions (2.19, Mitaka).
+        # Not the cloud's version: any cloud with a higher max version accepts it.
+        contexts: {network: {}, api_versions: {nova: {version: "2.19"}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] boot with a keypair"
+        scenario:
+          NovaKeypair.boot_and_delete_server_with_keypair:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] hot-plug a network interface"
+        scenario:
+          NovaServers.boot_server_and_attach_interface:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            subnet_cidr_start: "10.8.0.0/24"
+            # The scenario uses these three as dicts without a None check
+            # (rally-openstack 4.1.0), so they must be given, even if empty.
+            network_create_args: {}
+            subnet_create_args: {}
+            boot_server_args: {}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] extend a volume attached to a running server"
+        scenario:
+          NovaServers.boot_server_attach_created_volume_and_extend:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            volume_size: 1
+            new_volume_size: 2
+        runner: {constant: {times: 1, concurrency: 1}}
+        # Minimum block storage API microversion for extending an in-use volume
+        # (3.42, Pike). Not the cloud's version: any newer cloud accepts it.
+        contexts: {network: {}, api_versions: {cinder: {version: "3.42"}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] boot from a volume snapshot"
+        scenario:
+          NovaServers.boot_server_from_volume_snapshot:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            volume_size: 1
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] boot and delete servers in one request (multi_boot_count)"
+        scenario:
+          NovaServers.boot_and_delete_multiple_servers:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            count: {{multi_boot_count}}
+            auto_assign_nic: true
+        runner: {constant: {times: {{multi_boot_times}}, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] boot and delete server (image-backed)"
+        scenario:
+          NovaServers.boot_and_delete_server:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] boot and delete server (volume-backed)"
+        scenario:
+          NovaServers.boot_server_from_volume_and_delete:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            volume_size: 1
+        runner: {constant: {times: {{bfv_times}}, concurrency: {{perf_concurrency}}}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] list servers"
+        scenario:
+          NovaServers.list_servers: {detailed: true}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_cinder %}
+  # -------------------------------------------------------------------- Cinder
+  - title: Cinder
+    workloads:
+      - description: "[F] volume type and QoS CRUD"
+        scenario:
+          CinderVolumeTypes.create_and_delete_volume_type: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          CinderQos.create_and_get_qos: {consumer: both, read_iops_sec: "1000", write_iops_sec: "500"}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] extend, update, clone, transfer"
+        scenario:
+          CinderVolumes.create_and_extend_volume: {size: 1, new_size: 2}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          CinderVolumes.create_and_update_volume:
+            size: 1
+            update_volume_kwargs: {update_name: true, description: "rally updated"}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          CinderVolumes.create_volume_and_clone: {size: 1}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          CinderVolumes.create_and_accept_transfer: {size: 1}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] backup and restore (cinder-backup)"
+        scenario:
+          CinderVolumes.create_and_restore_volume_backup: {size: 1}
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] upload volume to Glance image"
+        scenario:
+          CinderVolumes.create_and_upload_volume_to_image:
+            size: 1
+            image: {name: "{{image_name}}"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] attach volume to server"
+        scenario:
+          CinderVolumes.create_and_attach_volume:
+            size: 1
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] snapshot volume and attach it"
+        scenario:
+          CinderVolumes.create_snapshot_and_attach_volume:
+            size: {min: 1, max: 1}
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] snapshot create/delete and volume from snapshot"
+        scenario:
+          CinderVolumes.create_and_delete_snapshot: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {volumes: {size: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          CinderVolumes.create_volume_from_snapshot: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {volumes: {size: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] nested snapshots attached to a server"
+        scenario:
+          CinderVolumes.create_nested_snapshots_and_attach_volume:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            size: {min: 1, max: 1}
+            nested_level: 2
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] incremental backup (cinder-backup)"
+        scenario:
+          CinderVolumeBackups.create_incremental_volume_backup: {size: 1}
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] read-only flag and metadata"
+        scenario:
+          CinderVolumes.create_volume_and_update_readonly_flag: {size: 1, read_only: true}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          CinderVolumes.modify_volume_metadata: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {volumes: {size: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] volume type: encryption, private access, extra specs"
+        scenario:
+          CinderVolumeTypes.create_volume_type_and_encryption_type:
+            provider: luks
+            cipher: aes-xts-plain64
+            key_size: 256
+            control_location: front-end
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          CinderVolumeTypes.create_and_update_encryption_type:
+            create_provider: luks
+            create_cipher: aes-xts-plain64
+            create_key_size: 256
+            update_provider: luks
+            update_cipher: aes-xts-plain64
+            update_key_size: 512
+            update_control_location: front-end
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {volume_types: ["rally-ctx-encryption-type"]}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          CinderVolumeTypes.create_volume_type_add_and_list_type_access: {is_public: false}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          CinderVolumeTypes.create_and_set_volume_type_keys:
+            volume_type_key: {"rally:test": "true"}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] QoS set and associate with a volume type"
+        scenario:
+          CinderQos.create_and_set_qos:
+            consumer: both
+            read_iops_sec: "1000"
+            write_iops_sec: "500"
+            set_consumer: back-end
+            set_read_iops_sec: "2000"
+            set_write_iops_sec: "1000"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          CinderQos.create_qos_associate_and_disassociate_type:
+            consumer: both
+            read_iops_sec: "1000"
+            write_iops_sec: "500"
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {volume_types: ["rally-ctx-qos-type"]}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] create and delete empty volume"
+        scenario:
+          CinderVolumes.create_and_delete_volume: {size: 1}
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] create volume from image and delete"
+        scenario:
+          CinderVolumes.create_and_delete_volume:
+            size: 1
+            image: {name: "{{image_name}}"}
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_neutron %}
+  # ------------------------------------------------------------------- Neutron
+  - title: Neutron
+    workloads:
+      - description: "[F] list agents"
+        scenario:
+          NeutronNetworks.list_agents: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] network, subnet, port, router update"
+        scenario:
+          NeutronNetworks.create_and_update_networks:
+            network_update_args: {admin_state_up: false}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          NeutronNetworks.create_and_update_subnets:
+            subnet_update_args: {enable_dhcp: false}
+            subnet_cidr_start: "10.3.0.0/24"
+            subnets_per_network: 1
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          NeutronNetworks.create_and_update_ports:
+            port_update_args: {admin_state_up: false}
+            ports_per_network: 1
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          NeutronNetworks.create_and_update_routers:
+            router_update_args: {admin_state_up: false}
+            subnet_cidr_start: "10.4.0.0/24"
+            subnets_per_network: 1
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] security group and rule CRUD"
+        scenario:
+          NeutronSecurityGroup.create_and_update_security_groups: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          NeutronSecurityGroup.create_and_delete_security_group_rule: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] floating IP associate and dissociate"
+        scenario:
+          NeutronNetworks.associate_and_dissociate_floating_ips:
+            floating_network: "{{floating_network}}"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] bind ports to an agent host"
+        scenario:
+          NeutronNetworks.create_and_bind_ports: {ports_per_network: 2}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {network: {}, networking_agents: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] create and delete networks"
+        scenario:
+          NeutronNetworks.create_and_delete_networks: {}
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] create and delete ports"
+        scenario:
+          NeutronNetworks.create_and_delete_ports: {ports_per_network: 5}
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] create and delete routers"
+        scenario:
+          NeutronNetworks.create_and_delete_routers:
+            subnet_cidr_start: "10.5.0.0/24"
+            subnets_per_network: 1
+        runner: {constant: {times: {{perf_times}}, concurrency: {{router_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] create and delete floating IPs"
+        scenario:
+          NeutronNetworks.create_and_delete_floating_ips:
+            floating_network: "{{floating_network}}"
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_glance %}
+  # -------------------------------------------------------------------- Glance
+  - title: Glance
+    workloads:
+      - description: "[F] upload, update, download, deactivate"
+        scenario:
+          GlanceImages.create_and_update_image:
+            image_location: "{{glance_image_location}}"
+            container_format: bare
+            disk_format: qcow2
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          GlanceImages.create_and_download_image:
+            image_location: "{{glance_image_location}}"
+            container_format: bare
+            disk_format: qcow2
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          GlanceImages.create_and_deactivate_image:
+            image_location: "{{glance_image_location}}"
+            container_format: bare
+            disk_format: qcow2
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] interoperable image import (glance-direct)"
+        scenario:
+          GlanceImages.import_and_delete_image:
+            image_location: "{{glance_image_location}}"
+            container_format: bare
+            disk_format: qcow2
+            import_method: glance-direct
+            all_stores: false
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] upload image and boot two servers from it"
+        scenario:
+          GlanceImages.create_image_and_boot_instances:
+            image_location: "{{glance_image_location}}"
+            container_format: bare
+            disk_format: qcow2
+            flavor: {name: "{{flavor_name}}"}
+            number_instances: 2
+            boot_server_kwargs: {auto_assign_nic: true}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] upload and delete image"
+        scenario:
+          GlanceImages.create_and_delete_image:
+            image_location: "{{glance_image_location}}"
+            container_format: bare
+            disk_format: qcow2
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] list images"
+        scenario:
+          GlanceImages.list_images: {}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_heat %}
+  # ---------------------------------------------------------------------- Heat
+  - title: Heat
+    workloads:
+      - description: "[F] create, update, delete stack"
+        scenario:
+          HeatStacks.create_update_delete_stack:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+            updated_template_path: "{{heat_template_dir}}/random-strings-updated.yaml"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] create and list stacks"
+        scenario:
+          HeatStacks.create_and_list_stack:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] stack check, suspend/resume, snapshot/restore"
+        scenario:
+          HeatStacks.create_check_delete_stack:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          HeatStacks.create_suspend_resume_delete_stack:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          HeatStacks.create_snapshot_restore_delete_stack:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] stack outputs: list and show"
+        scenario:
+          HeatStacks.create_stack_and_list_output:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          HeatStacks.create_stack_and_show_output:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+            output_key: string_one
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] list stacks with their resources and events"
+        scenario:
+          HeatStacks.list_stacks_and_resources: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {stacks: {stacks_per_tenant: 2, resources_per_stack: 3}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          HeatStacks.list_stacks_and_events: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {stacks: {stacks_per_tenant: 2, resources_per_stack: 3}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] stack outputs through the output API"
+        scenario:
+          HeatStacks.create_stack_and_list_output_via_API:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          HeatStacks.create_stack_and_show_output_via_API:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+            output_key: string_one
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] stack with network, server and attached volume"
+        scenario:
+          HeatStacks.create_and_delete_stack:
+            template_path: "{{heat_template_dir}}/server-with-volume.yaml"
+            parameters:
+              image: "{{image_name}}"
+              flavor: "{{flavor_name}}"
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] auto scaling group: scale up and down via policy webhooks"
+        scenario:
+          HeatStacks.create_stack_and_scale:
+            template_path: "{{heat_template_dir}}/autoscaling.yaml"
+            output_key: scale_up_url
+            delta: 1
+            parameters:
+              image: "{{image_name}}"
+              flavor: "{{flavor_name}}"
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          HeatStacks.create_stack_and_scale:
+            template_path: "{{heat_template_dir}}/autoscaling.yaml"
+            output_key: scale_down_url
+            delta: -1
+            parameters:
+              image: "{{image_name}}"
+              flavor: "{{flavor_name}}"
+              desired_capacity: 2
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] create and delete stack (no cloud resources)"
+        scenario:
+          HeatStacks.create_and_delete_stack:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_octavia %}
+  # ------------------------------------------------------------------- Octavia
+  - title: Octavia
+    workloads:
+      - description: "[F] create load balancer (amphora) and read stats"
+        scenario:
+          Octavia.create_and_stats_loadbalancers: {}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] update load balancer"
+        scenario:
+          Octavia.create_and_update_loadbalancers: {}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] load balancer provisioning time"
+        scenario:
+          Octavia.create_and_delete_loadbalancers: {}
+        runner: {constant: {times: {{lb_times}}, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_barbican %}
+  # ------------------------------------------------------------------ Barbican
+  - title: Barbican
+    workloads:
+      - description: "[F] secrets and containers"
+        scenario:
+          BarbicanSecrets.create_and_get: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          BarbicanSecrets.create_symmetric_and_delete:
+            payload: rally_data
+            algorithm: aes
+            bit_length: 256
+            mode: cbc
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          BarbicanContainers.create_and_delete: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          BarbicanContainers.create_rsa_and_delete: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] certificate container, secret/container/order listing"
+        scenario:
+          BarbicanContainers.create_certificate_and_delete: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          BarbicanSecrets.create_and_list: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          BarbicanContainers.list: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          BarbicanOrders.list: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] create and delete secret"
+        scenario:
+          BarbicanSecrets.create_and_delete: {}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_gnocchi %}
+  # ------------------------------------------------------------------- Gnocchi
+  - title: Gnocchi
+    workloads:
+      - description: "[F] status, capabilities, policy/type/resource CRUD"
+        scenario:
+          Gnocchi.get_status: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          Gnocchi.list_capabilities: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          GnocchiArchivePolicy.create_delete_archive_policy:
+            definition:
+              - {granularity: "0:00:01", timespan: "1:00:00"}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          GnocchiResourceType.create_delete_resource_type:
+            attributes:
+              foo: {required: false, type: string}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          GnocchiResource.create_delete_resource: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] archive policy rule create/delete"
+        scenario:
+          GnocchiArchivePolicyRule.create_delete_archive_policy_rule:
+            metric_pattern: "rally_*"
+            archive_policy_name: low
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] create and delete metric"
+        scenario:
+          GnocchiMetric.create_delete_metric: {}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_vm_data_plane %}
+  # ------------------------------------------------------------- VM data plane
+  - title: VM data plane
+    workloads:
+      - description: "[F] boot, floating IP, SSH, metadata, delete"
+        scenario:
+          VMTasks.boot_runcommand_delete:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            username: "{{image_username}}"
+            floating_network: "{{floating_network}}"
+            force_delete: false
+            command:
+              interpreter: /bin/sh
+              script_inline: |
+                set -e
+                ip -4 addr show eth0
+                curl -sf --max-time 10 http://169.254.169.254/openstack/latest/meta_data.json >/dev/null
+                echo metadata-ok
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] dd write/read load inside the guest"
+        scenario:
+          VMTasks.dd_load_test:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            username: "{{image_username}}"
+            floating_network: "{{floating_network}}"
+            force_delete: false
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_quotas %}
+  # -------------------------------------------------------------------- Quotas
+  # Quota scenarios update the quotas of the context project and their cleanup
+  # resets them to the defaults, so they run in a temporary project and user
+  # created by the users context, never in the env's existing project.
+  - title: Quotas
+    workloads:
+      - description: "[F] Nova quotas get/update/delete"
+        scenario:
+          Quotas.nova_get: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {users: {tenants: 1, users_per_tenant: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          Quotas.nova_update: {max_quota: 1024}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {users: {tenants: 1, users_per_tenant: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          Quotas.nova_update_and_delete: {max_quota: 1024}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {users: {tenants: 1, users_per_tenant: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Cinder quotas get/update/delete"
+        scenario:
+          Quotas.cinder_get: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {users: {tenants: 1, users_per_tenant: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          Quotas.cinder_update: {max_quota: 1024}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {users: {tenants: 1, users_per_tenant: 1}}
+        sla: {failure_rate: {max: 0}}
+      - scenario:
+          Quotas.cinder_update_and_delete: {max_quota: 1024}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {users: {tenants: 1, users_per_tenant: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Neutron quotas update"
+        scenario:
+          Quotas.neutron_update: {max_quota: 1024}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {users: {tenants: 1, users_per_tenant: 1}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_api_read %}
+  # ------------------------------------------------------- Read-only API load
+  # Custom scenarios from plugins/readonly_api.py (rally --plugin-paths
+  # plugins). Each iteration calls only list/show APIs of one service; every
+  # call is an atomic action in the report's Details tab.
+  - title: Read-only API load
+    workloads:
+{% for svc, on in [("keystone", enable_keystone), ("nova", enable_nova),
+                   ("placement", enable_nova), ("cinder", enable_cinder),
+                   ("neutron", enable_neutron), ("glance", enable_glance),
+                   ("heat", enable_heat), ("octavia", enable_octavia),
+                   ("barbican", enable_barbican), ("gnocchi", enable_gnocchi)] %}
+{% if on %}
+      - description: "[P] read-only API load: {{svc}}"
+        scenario:
+          ReadOnlyAPI.{{svc}}: {}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+{% endfor %}
+{% endif %}

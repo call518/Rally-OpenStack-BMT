@@ -8,7 +8,7 @@ and run against a Kolla-Ansible cloud (environment `OpenStack-Kolla-Single`).
 
 | Path | Purpose |
 |---|---|
-| `kolla-single-full.yaml.jinja` | The task (Rally task format v2, Jinja2 template) |
+| `kolla-single-full.yaml.jinja.template` | The task (Rally task format v2, Jinja2 template); copy it to `kolla-single-full.yaml.jinja` |
 | `templates/heat/` | Heat templates used by the Heat workloads |
 | `plugins/` | Custom Rally scenarios for the read-only API load (`ReadOnlyAPI.*`) |
 | `scripts/rally-task` | Optional convenience wrapper (see [rally-task](#rally-task-optional)) |
@@ -19,8 +19,8 @@ and run against a Kolla-Ansible cloud (environment `OpenStack-Kolla-Single`).
 | `rally.conf.template` | Sample Rally configuration (database location) |
 | `img/` | Report screenshots used in this README |
 
-`env.yaml` (credentials), `rally.sqlite` and `index.html` are
-git-ignored. Additional environment specs named `env*.yaml` (e.g.
+`env.yaml` (credentials), `rally.sqlite`, `index.html` and the local task
+copy `kolla-single-full.yaml.jinja` are git-ignored. Additional environment specs named `env*.yaml` (e.g.
 `env.prod.yaml`) are git-ignored too.
 
 ## Requirements
@@ -56,7 +56,16 @@ cp env.yaml.template env.yaml
 #    fill in auth_url, passwords and users
 rally env create --name OpenStack-Kolla-Single --spec env.yaml
 rally env check
+
+# 4. Task
+cp kolla-single-full.yaml.jinja.template kolla-single-full.yaml.jinja
 ```
+
+The commands below run the copy. Change values with `--task-args` (see
+[Task arguments](#task-arguments)) or in the copy. After pulling a new
+version, compare the copy with the template
+(`diff kolla-single-full.yaml.jinja.template kolla-single-full.yaml.jinja`)
+and copy again or merge.
 
 ## Usage
 

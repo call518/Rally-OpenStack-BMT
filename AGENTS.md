@@ -5,10 +5,14 @@ the repository contains and how it is used.
 
 ## Purpose
 
-- `kolla-single-full.yaml.jinja` is the single task that tests every OpenStack
-  feature the target cloud can run, functional and performance, in one run.
-  Keep it as one task; do not split it into several task files. Only files
-  Rally requires to be separate (e.g. Heat templates) live elsewhere.
+- `kolla-single-full.yaml.jinja.template` is the single task that tests
+  every OpenStack feature the target cloud can run, functional and
+  performance, in one run. Keep it as one task; do not split it into several
+  task files. Only files Rally requires to be separate (e.g. Heat templates)
+  live elsewhere.
+- Users copy the template to `kolla-single-full.yaml.jinja` (git-ignored)
+  and run the copy. Make task changes in the template; never edit or rely on
+  a user's copy. Docs and examples run the copy.
 - The task is not limited to single-node clouds. Limits of the current test
   cloud (e.g. one compute host) are facts about that environment, not design
   goals; describe them as such.
@@ -37,7 +41,8 @@ the repository contains and how it is used.
   rally-openstack 4.1.0 and rally 5.2.0), not other versions or memory. When
   they change, re-check the version notes in the READMEs and the task header.
 - Validate every task change with
-  `rally --plugin-paths plugins task validate` before reporting it done. Validation does not prove a run succeeds; say what was not run.
+  `rally --plugin-paths plugins task validate kolla-single-full.yaml.jinja.template`
+  before reporting it done. Validation does not prove a run succeeds; say what was not run.
 - Task arguments: use `x or default` for values and `x | default(...)` for
   booleans, so that an explicit `false` is kept.
 - `scripts/rally-task`: `start`/`restart` must always be explicit. Commands

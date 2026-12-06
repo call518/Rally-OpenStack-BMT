@@ -2,7 +2,8 @@
 """Keep the workload appendix of README.md and README.ko.md in sync with the
 task.
 
-Renders kolla-single-full.yaml.jinja with the default task arguments (Rally's
+Renders kolla-single-full.yaml.jinja.template (the tracked task, not a local
+copy) with the default task arguments (Rally's
 own renderer), builds one table row per workload in the order of the HTML
 report's Task overview, and writes the tables between these markers:
 
@@ -33,7 +34,7 @@ import yaml
 from rally import api
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-TASK = os.path.join(ROOT, "kolla-single-full.yaml.jinja")
+TASK = os.path.join(ROOT, "kolla-single-full.yaml.jinja.template")
 READMES = {"en": os.path.join(ROOT, "README.md"),
            "ko": os.path.join(ROOT, "README.ko.md")}
 START = "<!-- workload-table:start -->"

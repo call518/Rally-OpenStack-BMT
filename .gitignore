@@ -226,3 +226,4 @@ index.html
 rally.sqlite
 env*.yaml
 env*.yml
+/kolla-single-full.yaml.jinja

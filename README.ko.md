@@ -8,7 +8,7 @@
 
 | 경로 | 용도 |
 |---|---|
-| `kolla-single-full.yaml.jinja` | Task (Rally task format v2, Jinja2 template) |
+| `kolla-single-full.yaml.jinja.template` | Task (Rally task format v2, Jinja2 template). `kolla-single-full.yaml.jinja`로 복사해서 사용 |
 | `templates/heat/` | Heat workload가 사용하는 Heat template |
 | `plugins/` | 읽기 전용 API 부하용 custom Rally scenario (`ReadOnlyAPI.*`) |
 | `scripts/rally-task` | 선택 사항인 편의용 wrapper ([rally-task](#rally-task-선택-사항) 참고) |
@@ -19,8 +19,8 @@
 | `rally.conf.template` | Rally 설정 샘플 (database 위치) |
 | `img/` | 이 README에 쓰인 report 스크린샷 |
 
-`env.yaml`(인증 정보), `rally.sqlite`, `index.html`은 git에서
-제외됩니다. `env*.yaml` 형식의 추가 environment spec(예: `env.prod.yaml`)도
+`env.yaml`(인증 정보), `rally.sqlite`, `index.html`, 로컬 task 사본
+`kolla-single-full.yaml.jinja`는 git에서 제외됩니다. `env*.yaml` 형식의 추가 environment spec(예: `env.prod.yaml`)도
 제외됩니다.
 
 ## 요구 사항
@@ -56,7 +56,15 @@ cp env.yaml.template env.yaml
 #    auth_url, 비밀번호, users 입력
 rally env create --name OpenStack-Kolla-Single --spec env.yaml
 rally env check
+
+# 4. Task
+cp kolla-single-full.yaml.jinja.template kolla-single-full.yaml.jinja
 ```
+
+아래 명령은 이 사본을 실행합니다. 값은 `--task-args`([Task 인자](#task-인자)
+참고)나 사본에서 바꿉니다. 새 버전을 받은 뒤에는 사본과 template을
+비교하고(`diff kolla-single-full.yaml.jinja.template kolla-single-full.yaml.jinja`)
+다시 복사하거나 병합하십시오.
 
 ## 사용법
 
