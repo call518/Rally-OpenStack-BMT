@@ -370,8 +370,11 @@ subtasks:
             image: {name: "{{image_name}}"}
             flavor: {name: "{{flavor_name}}"}
             subnet_cidr_start: "10.8.0.0/24"
+            # The scenario uses these three as dicts without a None check
+            # (rally-openstack 4.1.0), so they must be given, even if empty.
             network_create_args: {}
             subnet_create_args: {}
+            boot_server_args: {}
         runner: {constant: {times: 1, concurrency: 1}}
         contexts: {network: {}}
         sla: {failure_rate: {max: 0}}
