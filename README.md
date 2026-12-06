@@ -128,7 +128,7 @@ Pass with `--task-args '{"name": value, ...}'`.
 |---|---|---|
 | `image_name` | `cirros-0.6.3-x86_64` | Image for servers |
 | `flavor_name` | `m1.tiny` | Flavor for servers |
-| `image_username` | `cirros` | SSH user of the image |
+| `image_ssh_username` | `cirros` | SSH user of the image |
 | `floating_network` | `public-external-net` | External network |
 
 Load arguments are described in [Load](#load).

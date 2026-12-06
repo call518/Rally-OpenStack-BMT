@@ -78,7 +78,7 @@
 #}
 {% set image_name = image_name or "cirros-0.6.3-x86_64" %}
 {% set flavor_name = flavor_name or "m1.tiny" %}
-{% set image_username = image_username or "cirros" %}
+{% set image_ssh_username = image_ssh_username or "cirros" %}
 {% set floating_network = floating_network or "public-external-net" %}
 {% set glance_image_location = glance_image_location or "http://download.cirros-cloud.net/0.6.3/cirros-0.6.3-x86_64-disk.img" %}
 {# Relative to the directory Rally runs in: run from the repository root. #}
@@ -974,7 +974,7 @@ subtasks:
           VMTasks.boot_runcommand_delete:
             image: {name: "{{image_name}}"}
             flavor: {name: "{{flavor_name}}"}
-            username: "{{image_username}}"
+            username: "{{image_ssh_username}}"
             floating_network: "{{floating_network}}"
             force_delete: false
             command:
@@ -992,7 +992,7 @@ subtasks:
           VMTasks.dd_load_test:
             image: {name: "{{image_name}}"}
             flavor: {name: "{{flavor_name}}"}
-            username: "{{image_username}}"
+            username: "{{image_ssh_username}}"
             floating_network: "{{floating_network}}"
             force_delete: false
         runner: {constant: {times: {{func_times}}, concurrency: 1}}

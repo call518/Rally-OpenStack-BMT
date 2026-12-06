@@ -125,7 +125,7 @@ rally-task start --index kolla-single-full.yaml.jinja    # 같음, 그리고 ind
 |---|---|---|
 | `image_name` | `cirros-0.6.3-x86_64` | 서버 이미지 |
 | `flavor_name` | `m1.tiny` | 서버 flavor |
-| `image_username` | `cirros` | 이미지의 SSH 사용자 |
+| `image_ssh_username` | `cirros` | 이미지의 SSH 사용자 |
 | `floating_network` | `public-external-net` | 외부 네트워크 |
 
 부하 관련 인자는 [부하](#부하)를 참고하십시오.
