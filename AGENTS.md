@@ -53,8 +53,8 @@ the repository contains and how it is used.
 
 - Write all documentation and examples with the official `rally` commands
   (`rally task start ...`). `scripts/rally-task` is only a local convenience
-  wrapper (runs `rally task` and writes the HTML report named after the task
-  file); mention it briefly as optional, never as the way to run the task.
+  wrapper (runs `rally task` and writes the HTML and JSON reports named after
+  the task file and time); mention it briefly as optional, never as the way to run the task.
 - English for code, comments, script messages and help text. Exception: the
   comments in `.pre-commit-config.yaml` are in Korean.
 - Keep README.md (English) and README.ko.md (Korean) equivalent; update both

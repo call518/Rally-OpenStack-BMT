@@ -21,11 +21,16 @@ Wrapper around 'rally task'. Passes the command and its arguments to
 
   start, restart
       Run the task. If the exit code is 0 or 2 and this run created exactly
-      one new task, write that task's HTML report to the web root and point
-      index.html there at it (symbolic link).
-        start:   <web root>/<task file name without extensions>.html
-                 (kolla-single-full.yaml.jinja -> kolla-single-full.html)
-        restart, or start from stdin: <web root>/task-<new task UUID>.html
+      one new task, write that task's report to the web root in two formats,
+      HTML and JSON, with the same name, and point index.html there at the
+      HTML one (symbolic link). The name ends with the time the run started,
+      in UTC (YYYY-mm-ddTHH-MM-SSUTC), so earlier reports are kept. The JSON file rebuilds the HTML report even without the Rally
+      database: rally task report <file>.json --out <file>.html
+        start:   <web root>/<task file name without extensions>-<time>.{html,json}
+                 (kolla-single-full.yaml.jinja ->
+                  kolla-single-full-2026-12-06T15-54-48UTC.html and .json)
+        restart, or start from stdin:
+                 <web root>/task-<new task UUID>-<time>.{html,json}
       An existing index.html that is not a symbolic link is left unchanged.
       No report is written with --no-use or --help.
 
@@ -137,6 +142,11 @@ list_tasks() {
 
 before=$(list_tasks)
 
+# Start time of the run in UTC for the report names: ISO 8601 date and time
+# with "-" instead of ":" (":" breaks on Windows, in scp/tar arguments and in
+# relative URLs) and "UTC" instead of "Z", e.g. 2026-12-06T15-54-48UTC.
+started=$(date -u +%Y-%m-%dT%H-%M-%SUTC)
+
 task_rc=0
 rally task "$@" || task_rc=$?
 
@@ -145,8 +155,13 @@ case "$task_rc" in
         new_tasks=$(comm -13 <(printf '%s\n' "$before") <(list_tasks) | sed '/^$/d')
         if [ "$(printf '%s\n' "$new_tasks" | sed '/^$/d' | wc -l)" -eq 1 ]; then
             name=$(report_name)
-            report_file="${name:-task-$new_tasks}.html"
+            # Both formats: same name and start time, different extension.
+            base="${name:-task-$new_tasks}-$started"
+            report_file="$base.html"
             rally task report --uuid "$new_tasks" --out "$web_root/$report_file" || exit $?
+            # JSON keeps the full results; "rally task report <file>.json"
+            # rebuilds the HTML report even without the Rally database.
+            rally task report --uuid "$new_tasks" --json --out "$web_root/$base.json" || exit $?
             index="$web_root/index.html"
             if [ -e "$index" ] && [ ! -L "$index" ]; then
                 echo "rally-task: $index is not a symbolic link; left unchanged. Report: $web_root/$report_file" >&2

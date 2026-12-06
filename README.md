@@ -86,17 +86,23 @@ shows the UUIDs).
 ### rally-task (optional)
 
 `scripts/rally-task` is a local convenience wrapper, not part of Rally. It
-passes its arguments to `rally task` and, after `start`/`restart`, writes the
-HTML report to a web root (default `/var/www/html`, override with
-`RALLY_TASK_WEB_ROOT`) as `<task file name without extensions>.html` and links
-`index.html` to it. It adds this repository's `plugins/` to
-`RALLY_PLUGIN_PATHS`, so `--plugin-paths` is not needed. It refuses a task file
-given without a command. Use it or not as you prefer; `rally-task --help`
-describes it.
+passes its arguments to `rally task` and adds this repository's `plugins/` to
+`RALLY_PLUGIN_PATHS`, so `--plugin-paths` is not needed. After
+`start`/`restart` it writes the report to a web root (default
+`/var/www/html`, override with `RALLY_TASK_WEB_ROOT`) in two formats with the
+same name, `<task file name without extensions>-<start time>.html` and
+`.json`, and links `index.html` to the HTML file. The start time is in UTC
+(`2026-12-06T15-54-48UTC`: ISO 8601 with `-` instead of `:`, which breaks
+file names on Windows, `scp`/`tar` arguments and relative URLs), so earlier
+reports are kept. The
+JSON file (about four times the size of the HTML) rebuilds the report without
+the Rally database: `rally task report <file>.json --out <file>.html`. It
+refuses a task file given without a command. Use it or not as you prefer;
+`rally-task --help` describes it.
 
 ```bash
 sudo ln -s "$PWD/scripts/rally-task" /usr/local/bin/rally-task
-rally-task start kolla-single-full.yaml.jinja    # → /var/www/html/kolla-single-full.html
+rally-task start kolla-single-full.yaml.jinja    # → /var/www/html/kolla-single-full-2026-12-06T15-54-48UTC.{html,json}
 ```
 
 ### Task arguments
