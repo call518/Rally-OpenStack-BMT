@@ -5,6 +5,9 @@
   test: Keystone, Nova, Cinder, Neutron, Glance, Heat, Octavia, Barbican,
   Gnocchi and quotas, plus the data plane (boot -> floating IP -> SSH ->
   metadata -> dd load -> delete). Heat templates are in templates/heat.
+  Read-only API load for every service, Placement included, comes from the
+  custom scenarios in plugins/readonly_api.py: run Rally with
+  "--plugin-paths plugins" (see Run below).
 
   Workload naming:
     [F] functional: small iteration count, checks that the API path works.
@@ -19,14 +22,19 @@
       network 10.2.0.0/24 + router to the external network per workload.
     - Quota workloads run in a temporary project (users context), because
       their cleanup resets quotas to the defaults.
+    - ReadOnlyAPI.* workloads call only list/show APIs as admin; they create
+      nothing.
     - HeatStacks.create_stack_and_scale POSTs to the heat-api-cfn signed URL,
       which must be reachable from the host running Rally.
 
   Switches (pass in --task-args; true runs the workloads, false skips them):
     enable_keystone, enable_token_validation, enable_nova, enable_cinder,
     enable_neutron, enable_glance, enable_heat, enable_octavia,
-    enable_barbican, enable_gnocchi, enable_vm_data_plane, enable_quotas
-      One per subtask, default true.
+    enable_barbican, enable_gnocchi, enable_vm_data_plane, enable_quotas,
+    enable_api_read
+      One per subtask, default true. enable_api_read runs the read-only API
+      load (needs the plugin path); each of its workloads also follows the
+      switch of its service (Placement follows enable_nova).
     enable_nova_aggregate_hosts
       Default false. NovaAggregates.create_aggregate_add_and_remove_host and
       create_aggregate_add_host_and_boot_server temporarily add the real
@@ -37,14 +45,15 @@
   Disabling every subtask leaves an empty task, which Rally rejects.
 
   Not covered (intentionally):
-    - Services not deployed in the current test cloud: Designate, Ceilometer, Neutron BGPVPN, trunk
-      extension, Neutron LBaaS v1/v2 (Octavia is used instead).
+    - Services not deployed in the current test cloud: Designate,
+      Ceilometer, Neutron BGPVPN, trunk extension, Neutron LBaaS v1/v2
+      (Octavia is used instead).
     - Live/cold migration and resize: need two or more compute hosts; the
       current test cloud has one.
     - NeutronNetworks.set_and_clear_router_gateway: creates an external network.
     - BarbicanContainers.create_and_add: leaves its secret behind.
     - Barbican asymmetric/certificate orders: need a CA/plugin not verified here.
-    - Aodh alarms, Placement: no Rally scenario in rally-openstack 4.1.0.
+    - Aodh alarms: no Rally scenario in rally-openstack 4.1.0.
     - Scenarios that leave resources behind in rally-openstack 4.1.0:
       Octavia.*_pools (pool delete is not awaited, so the load balancer
       cleanup hits 409 and the LB, amphora and network stay) and
@@ -52,14 +61,16 @@
       generated secret, and has no cleanup context).
 
   Cleanup: Rally cleanup failures are only logged as warnings; they do not
-  fail the task or the SLA. Check for leftover "rally" named resources after
-  every run.
+  fail the task or the SLA. Check for leftovers after every run with
+  scripts/rally-cleanup (lists them; --delete removes them). Known causes are
+  in ToDo.md.
 
   Run (from the repository root, venv activated):
-    rally task validate kolla-single-full.yaml.jinja
-    rally task start kolla-single-full.yaml.jinja
-    rally task start kolla-single-full.yaml.jinja --task-args '{"perf_times": 40, "perf_concurrency": 6}'
-    rally task start kolla-single-full.yaml.jinja --task-args '{"enable_heat": false, "enable_octavia": false}'
+    rally --plugin-paths plugins task validate kolla-single-full.yaml.jinja
+    rally --plugin-paths plugins task start kolla-single-full.yaml.jinja
+    rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{"perf_times": 40, "perf_concurrency": 6}'
+    rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{"enable_heat": false, "enable_octavia": false}'
+  Without the plugin path, pass '{"enable_api_read": false}'.
 #}
 {% set image_name = image_name or "cirros-0.6.3-x86_64" %}
 {% set flavor_name = flavor_name or "m1.tiny" %}
@@ -94,6 +105,7 @@
 {% set enable_gnocchi = enable_gnocchi | default(true) %}
 {% set enable_vm_data_plane = enable_vm_data_plane | default(true) %}
 {% set enable_quotas = enable_quotas | default(true) %}
+{% set enable_api_read = enable_api_read | default(true) %}
 {% set enable_nova_aggregate_hosts = enable_nova_aggregate_hosts | default(false) %}
 ---
 version: 2
@@ -1026,4 +1038,26 @@ subtasks:
         runner: {constant: {times: {{func_times}}, concurrency: 1}}
         contexts: {users: {tenants: 1, users_per_tenant: 1}}
         sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_api_read %}
+  # ------------------------------------------------------- Read-only API load
+  # Custom scenarios from plugins/readonly_api.py (rally --plugin-paths
+  # plugins). Each iteration calls only list/show APIs of one service; every
+  # call is an atomic action in the report's Details tab.
+  - title: Read-only API load
+    workloads:
+{% for svc, on in [("keystone", enable_keystone), ("nova", enable_nova),
+                   ("placement", enable_nova), ("cinder", enable_cinder),
+                   ("neutron", enable_neutron), ("glance", enable_glance),
+                   ("heat", enable_heat), ("octavia", enable_octavia),
+                   ("barbican", enable_barbican), ("gnocchi", enable_gnocchi)] %}
+{% if on %}
+      - description: "[P] read-only API load: {{svc}}"
+        scenario:
+          ReadOnlyAPI.{{svc}}: {}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+{% endfor %}
 {% endif %}

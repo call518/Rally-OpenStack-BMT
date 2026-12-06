@@ -10,7 +10,10 @@ and run against a Kolla-Ansible cloud (environment `OpenStack-Kolla-Single`).
 |---|---|
 | `kolla-single-full.yaml.jinja` | The task (Rally task format v2, Jinja2 template) |
 | `templates/heat/` | Heat templates used by the Heat workloads |
+| `plugins/` | Custom Rally scenarios for the read-only API load (`ReadOnlyAPI.*`) |
 | `scripts/rally-task` | Optional convenience wrapper (see [rally-task](#rally-task-optional)) |
+| `scripts/rally-cleanup` | Finds and deletes resources left behind by Rally runs (see [Cleanup](#cleanup)) |
+| `ToDo.md`, `ToDo.ko.md` | Open issues of the task |
 | `env.yaml.template` | Sample Rally environment spec |
 | `rally.conf.template` | Sample Rally configuration (database location) |
 | `img/` | Report screenshots used in this README |
@@ -56,14 +59,23 @@ rally env check
 
 ## Usage
 
-Run from the repository root with the venv activated: Heat template paths are
-relative to the current directory.
+Run from the repository root with the venv activated: Heat template and plugin
+paths are relative to the current directory.
 
 ```bash
-rally task validate kolla-single-full.yaml.jinja
-rally task start kolla-single-full.yaml.jinja
+rally --plugin-paths plugins task validate kolla-single-full.yaml.jinja
+rally --plugin-paths plugins task start kolla-single-full.yaml.jinja
 rally task report --out kolla-single-full.html    # report of the last task
+scripts/rally-cleanup                             # check for leftovers
 ```
+
+`scripts/rally-cleanup` lists resources the run left behind; see
+[Cleanup](#cleanup) before deleting them with `--delete`.
+
+`--plugin-paths plugins` loads the custom scenarios in `plugins/` (the
+environment variable `RALLY_PLUGIN_PATHS=plugins` does the same). Without it,
+validation fails with "There is no Scenario plugin `ReadOnlyAPI.keystone`";
+to run without the plugins, pass `--task-args '{"enable_api_read": false}'`.
 
 `rally task start` exits with 0 on success and 2 on an SLA failure.
 `rally task report` without a UUID uses the last started task; for another
@@ -76,8 +88,10 @@ shows the UUIDs).
 passes its arguments to `rally task` and, after `start`/`restart`, writes the
 HTML report to a web root (default `/var/www/html`, override with
 `RALLY_TASK_WEB_ROOT`) as `<task file name without extensions>.html` and links
-`index.html` to it. It refuses a task file given without a command. Use it or
-not as you prefer; `rally-task --help` describes it.
+`index.html` to it. It adds this repository's `plugins/` to
+`RALLY_PLUGIN_PATHS`, so `--plugin-paths` is not needed. It refuses a task file
+given without a command. Use it or not as you prefer; `rally-task --help`
+describes it.
 
 ```bash
 sudo ln -s "$PWD/scripts/rally-task" /usr/local/bin/rally-task
@@ -101,7 +115,7 @@ Switches (`true` runs, `false` skips):
 
 | Switch | Default |
 |---|---|
-| `enable_keystone`, `enable_token_validation`, `enable_nova`, `enable_cinder`, `enable_neutron`, `enable_glance`, `enable_heat`, `enable_octavia`, `enable_barbican`, `enable_gnocchi`, `enable_vm_data_plane`, `enable_quotas` | `true` |
+| `enable_keystone`, `enable_token_validation`, `enable_nova`, `enable_cinder`, `enable_neutron`, `enable_glance`, `enable_heat`, `enable_octavia`, `enable_barbican`, `enable_gnocchi`, `enable_vm_data_plane`, `enable_quotas`, `enable_api_read` | `true` |
 | `enable_nova_aggregate_hosts` | `false` |
 
 `enable_nova_aggregate_hosts` temporarily adds the real compute host to a
@@ -109,13 +123,17 @@ test aggregate (availability zone `nova`). Running servers are not affected,
 but a failed cleanup leaves the host in that aggregate. It runs only when
 `enable_nova` is also true.
 
+`enable_api_read` runs the read-only API load (needs the plugins); each of its
+workloads also follows the switch of its service (Placement follows
+`enable_nova`).
+
 ```bash
-rally task start kolla-single-full.yaml.jinja --task-args '{"enable_heat": false, "enable_octavia": false}'
+rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{"enable_heat": false, "enable_octavia": false}'
 ```
 
 ## Load
 
-The defaults are a light load sized for a small test cloud: about 1,000
+The defaults are a light load sized for a small test cloud: about 2,000
 iterations in total, at most 10 concurrent API requests, and at most 4
 resources of one kind alive at a time. `times` is the number of iterations of
 a workload; `concurrency` is how many iterations run at once.
@@ -123,7 +141,7 @@ a workload; `concurrency` is how many iterations run at once.
 | Group | Arguments (default) | Workloads | Load per workload |
 |---|---|---|---|
 | Functional `[F]` | `func_times` (2) | 85 workloads (30 more fixed at 1) | `func_times` iterations, 1 at a time |
-| API throughput `[P]` | `api_times` (100), `api_concurrency` (10) | Keystone token issue and validate, Nova and Glance list, Barbican secret and Gnocchi metric create/delete (6) | 100 iterations, 10 at a time |
+| API throughput `[P]` | `api_times` (100), `api_concurrency` (10) | Keystone token issue and validate, Nova and Glance list, Barbican secret and Gnocchi metric create/delete (6); read-only API load of Keystone, Nova, Placement, Cinder, Neutron, Glance, Heat, Octavia, Barbican, Gnocchi (10) | 100 iterations, 10 at a time |
 | Resource lifecycle `[P]` | `perf_times` (20), `perf_concurrency` (4) | Server boot, volume create (empty, from image), network, port, floating IP, image upload, Heat stack (8) | 20 iterations, 4 at a time |
 | | `router_concurrency` (2) | Router create/delete | `perf_times` iterations, 2 at a time |
 | | `bfv_times` (15) | Boot from volume | 15 iterations, `perf_concurrency` at a time |
@@ -147,7 +165,7 @@ a workload; `concurrency` is how many iterations run at once.
 Example for a multi-node cloud with raised quotas:
 
 ```bash
-rally task start kolla-single-full.yaml.jinja --task-args '{
+rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{
   "api_times": 500, "api_concurrency": 50,
   "perf_times": 100, "perf_concurrency": 20, "router_concurrency": 10,
   "bfv_times": 50, "multi_boot_count": 10}'
@@ -210,17 +228,24 @@ of each failed iteration.
 
 ## Coverage
 
-134 workloads by default: Keystone, Nova, Cinder, Neutron, Glance, Heat,
+144 workloads by default: Keystone, Nova, Cinder, Neutron, Glance, Heat,
 Octavia, Barbican, Gnocchi, quotas, and the VM data plane (boot, floating IP,
 SSH, metadata, dd load). `[F]` workloads check that features work; `[P]`
 workloads measure duration. Every workload has the SLA `failure_rate: max 0`.
+
+The read-only API load (`ReadOnlyAPI.*` in `plugins/readonly_api.py`) adds
+what rally-openstack lacks: for each service, one iteration calls its
+list/show APIs as admin (e.g. Neutron networks, ports, routers, agents;
+Placement resource providers, classes, traits). It creates nothing. Each call
+is an atomic action in the report's Details tab.
 
 Not covered:
 
 - Live/cold migration and resize: need two or more compute hosts; the current
   test cloud has one.
-- Services not deployed in the current test cloud: Designate, Ceilometer, Neutron BGPVPN, trunk
-  extension, Neutron LBaaS.
+- Services not deployed in the current test cloud: Designate, Ceilometer,
+  Neutron BGPVPN, trunk extension, Neutron LBaaS.
+- Aodh alarms: no Rally scenario in rally-openstack 4.1.0.
 - Scenarios that leave resources behind in rally-openstack 4.1.0:
   `Octavia.*_pools`, `BarbicanOrders.create_key_and_delete`,
   `BarbicanContainers.create_and_add`.
@@ -232,7 +257,42 @@ The task file header lists the details.
 
 Rally deletes the resources it created (names starting with `s_rally_` or
 `c_rally_`). Cleanup failures are only logged as warnings and do not fail the
-task, so check for leftover `rally` named resources after each run.
+task, so check for leftovers after each run. `rally env cleanup` does not
+help: for OpenStack it deletes nothing in rally-openstack 4.1.0.
+
+`scripts/rally-cleanup` (venv activated) runs rally-openstack's own cleanup
+over every deployed service. It lists only, unless `--delete` is given. A
+resource is selected when both hold:
+
+- Its name has Rally's format (`s_rally_<8>_<8>`, `c_rally_<8>_<8>`).
+- The first 8 characters (from the UUID of the workload that created it)
+  match a run recorded in the Rally database. Each resource is printed with
+  that task and workload.
+
+`--any-run` skips the database check, for leftovers of runs the database
+does not have (another or lost database, deleted tasks). It also selects any
+resource named in Rally's format by hand, so check the list before adding
+`--delete`. Unnamed resources (e.g. Keystone EC2 credentials), which Rally's
+cleanup would delete, are always skipped.
+
+```bash
+scripts/rally-cleanup                    # list leftovers (current env)
+scripts/rally-cleanup --delete           # delete them; run again to confirm
+scripts/rally-cleanup --any-run          # list, without the database check
+scripts/rally-cleanup --env <name>       # another environment
+```
+
+To run it as `rally-cleanup` from any directory (optional, like
+`rally-task`; the venv must still be activated):
+
+```bash
+sudo ln -s "$PWD/scripts/rally-cleanup" /usr/local/bin/rally-cleanup
+```
+
+Do not use `--delete` while a Rally task runs against the same cloud: the
+resources it is using match too. Exit code 0 means nothing was found (or all
+was deleted) and no errors were logged. Known causes
+of leftovers are in [ToDo.md](ToDo.md).
 
 ## Notes
 

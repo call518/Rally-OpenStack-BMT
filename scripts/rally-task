@@ -3,6 +3,12 @@
 # Directory the HTML reports are written to. Override with RALLY_TASK_WEB_ROOT.
 web_root="${RALLY_TASK_WEB_ROOT:-/var/www/html}"
 
+# Custom Rally plugins of this repository (<repository>/plugins), added to
+# RALLY_PLUGIN_PATHS for every rally command. The script path is resolved
+# first, so this also works through a symbolic link to the script.
+plugin_dir="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)/plugins"
+export RALLY_PLUGIN_PATHS="${RALLY_PLUGIN_PATHS:+$RALLY_PLUGIN_PATHS,}$plugin_dir"
+
 # With no arguments or only --help/-h, print this wrapper's help.
 # Help for a subcommand (e.g. rally-task start --help) goes to Rally unchanged.
 case "${1-}" in
@@ -26,12 +32,18 @@ Wrapper around 'rally task'. Passes the command and its arguments to
   Other commands (validate, status, abort, report, list, ...)
       Passed to 'rally task' unchanged.
 
+  Every command loads this repository's custom Rally plugins: their
+  directory is appended to RALLY_PLUGIN_PATHS.
+
   A file without a command (*.yaml, *.yml, *.json, *.jinja, *.jinja2, *.j2, -)
       Refused without running anything; exits with code 2.
       Extensions are matched case-insensitively.
 
 Environment:
   RALLY_TASK_WEB_ROOT  Web root for reports (default: /var/www/html; now: ${web_root})
+  RALLY_PLUGIN_PATHS   Rally plugin locations, comma-separated; this
+                       repository's plugins are appended
+                       (now: ${RALLY_PLUGIN_PATHS})
 
 Exit code: the exit code of 'rally task'.
   (start/restart: 0 success, 2 SLA failure or CLI usage error, other failure)

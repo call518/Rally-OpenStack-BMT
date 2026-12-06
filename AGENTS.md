@@ -26,20 +26,26 @@ the repository contains and how it is used.
   files for samples.
 - Ask before any action that changes the cloud outside a Rally run (e.g.
   deleting leftovers) and before editing files outside this repository
-  (e.g. `~/.rally/rally.conf`).
+  (e.g. `~/.rally/rally.conf`). `scripts/rally-cleanup` only lists by default;
+  running it with `--delete` is such an action.
+- Record known open issues (e.g. a scenario that leaves resources behind) in
+  `ToDo.md` and `ToDo.ko.md`, kept equivalent.
 
 ## Implementation
 
 - Check behavior against the versions installed in `.venv` (currently
   rally-openstack 4.1.0 and rally 5.2.0), not other versions or memory. When
   they change, re-check the version notes in the READMEs and the task header.
-- Validate every task change with `rally task validate` before reporting it
-  done. Validation does not prove a run succeeds; say what was not run.
+- Validate every task change with
+  `rally --plugin-paths plugins task validate` before reporting it done. Validation does not prove a run succeeds; say what was not run.
 - Task arguments: use `x or default` for values and `x | default(...)` for
   booleans, so that an explicit `false` is kept.
 - `scripts/rally-task`: `start`/`restart` must always be explicit. Commands
   are case-sensitive (lowercase only); file names and extensions are
   case-insensitive.
+- Custom scenarios live in `plugins/` and only where rally-openstack has
+  none (currently read-only API load). They must create nothing, or clean up
+  everything they create.
 - Finish what you start: handle the full case, not a partial one.
 
 ## Language and docs
