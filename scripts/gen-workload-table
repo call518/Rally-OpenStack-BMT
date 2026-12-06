@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Keep the workload appendix of README.md and README.ko.md in sync with the
+task.
+
+Renders kolla-single-full.yaml.jinja with the default task arguments (Rally's
+own renderer), builds one table row per workload in the order of the HTML
+report's Task overview, and writes the tables between these markers:
+
+    <!-- workload-table:start -->
+    <!-- workload-table:end -->
+
+Category, scenario, type ([F]/[P], from the task's descriptions) and load
+come from the task. The objective of each workload comes from OBJECTIVES
+below, in English and Korean; it is the only part to edit by hand. When a
+workload is added, removed or reordered within one scenario, the script
+names the missing and unused OBJECTIVES keys and fails.
+
+Usage (venv activated, any directory):
+    scripts/gen-workload-table           # update both READMEs
+    scripts/gen-workload-table --check   # only compare; exit 1 if outdated
+
+It also prints the counts that Load and Coverage in the READMEs mention
+(workloads, iterations, [F] workloads by runner); update those by hand.
+No credentials, database or network are used.
+"""
+
+import argparse
+import collections
+import os
+import sys
+
+import yaml
+from rally import api
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+TASK = os.path.join(ROOT, "kolla-single-full.yaml.jinja")
+READMES = {"en": os.path.join(ROOT, "README.md"),
+           "ko": os.path.join(ROOT, "README.ko.md")}
+START = "<!-- workload-table:start -->"
+END = "<!-- workload-table:end -->"
+HEADERS = {"en": "| Category | Scenario | Type | Load | Objective |",
+           "ko": "| Category | Scenario | 구분 | 부하 | 목표 |"}
+
+# (scenario, n-th workload of that scenario in the task) -> (English, Korean)
+OBJECTIVES = {
+    ("Authenticate.keystone", 1): ("Keystone token issue throughput", "Keystone token 발급 처리량"),
+    ("Authenticate.validate_cinder", 1): ("Cinder accepts a Keystone token", "Cinder가 Keystone token을 수락하는지"),
+    ("Authenticate.validate_glance", 1): ("Glance accepts a Keystone token", "Glance가 Keystone token을 수락하는지"),
+    ("Authenticate.validate_heat", 1): ("Heat accepts a Keystone token", "Heat가 Keystone token을 수락하는지"),
+    ("Authenticate.validate_neutron", 1): ("Neutron accepts a Keystone token", "Neutron이 Keystone token을 수락하는지"),
+    ("Authenticate.validate_nova", 1): ("Nova accepts a Keystone token", "Nova가 Keystone token을 수락하는지"),
+    ("Authenticate.validate_octavia", 1): ("Octavia accepts a Keystone token", "Octavia가 Keystone token을 수락하는지"),
+    ("BarbicanContainers.create_and_delete", 1): ("Generic container create/delete", "Generic container 생성/삭제"),
+    ("BarbicanContainers.create_certificate_and_delete", 1): ("Certificate container create/delete", "Certificate container 생성/삭제"),
+    ("BarbicanContainers.create_rsa_and_delete", 1): ("RSA container create/delete", "RSA container 생성/삭제"),
+    ("BarbicanContainers.list", 1): ("List containers", "Container 목록 조회"),
+    ("BarbicanOrders.list", 1): ("List orders", "Order 목록 조회"),
+    ("BarbicanSecrets.create_and_delete", 1): ("Secret create/delete throughput", "Secret 생성/삭제 처리량"),
+    ("BarbicanSecrets.create_and_get", 1): ("Secret create and get", "Secret 생성 및 조회"),
+    ("BarbicanSecrets.create_and_list", 1): ("Secret create and list", "Secret 생성 및 목록 조회"),
+    ("BarbicanSecrets.create_symmetric_and_delete", 1): ("Symmetric key secret create/delete", "대칭 키 secret 생성/삭제"),
+    ("CinderQos.create_and_get_qos", 1): ("QoS spec create and get", "QoS spec 생성 및 조회"),
+    ("CinderQos.create_and_set_qos", 1): ("QoS spec key update", "QoS spec 키 변경"),
+    ("CinderQos.create_qos_associate_and_disassociate_type", 1): ("QoS associate/disassociate with a volume type", "QoS와 volume type 연결/해제"),
+    ("CinderVolumeBackups.create_incremental_volume_backup", 1): ("Incremental backup (cinder-backup)", "증분 backup (cinder-backup)"),
+    ("CinderVolumeTypes.create_and_delete_volume_type", 1): ("Volume type create/delete", "Volume type 생성/삭제"),
+    ("CinderVolumeTypes.create_and_set_volume_type_keys", 1): ("Volume type extra specs", "Volume type extra spec 설정"),
+    ("CinderVolumeTypes.create_and_update_encryption_type", 1): ("Encryption type update (LUKS)", "Encryption type 변경 (LUKS)"),
+    ("CinderVolumeTypes.create_volume_type_add_and_list_type_access", 1): ("Private volume type access", "Private volume type 접근 권한"),
+    ("CinderVolumeTypes.create_volume_type_and_encryption_type", 1): ("Encryption type create", "Encryption type 생성"),
+    ("CinderVolumes.create_and_accept_transfer", 1): ("Volume transfer create and accept", "Volume transfer 생성 및 수락"),
+    ("CinderVolumes.create_and_attach_volume", 1): ("Attach a volume to a server", "서버에 volume 연결"),
+    ("CinderVolumes.create_and_delete_snapshot", 1): ("Snapshot create/delete", "Snapshot 생성/삭제"),
+    ("CinderVolumes.create_and_delete_volume", 1): ("Empty volume create/delete time", "빈 volume 생성/삭제 시간"),
+    ("CinderVolumes.create_and_delete_volume", 2): ("Volume from image create/delete time", "이미지 기반 volume 생성/삭제 시간"),
+    ("CinderVolumes.create_and_extend_volume", 1): ("Extend a volume", "Volume 확장"),
+    ("CinderVolumes.create_and_restore_volume_backup", 1): ("Backup and restore (cinder-backup)", "Backup 및 복원 (cinder-backup)"),
+    ("CinderVolumes.create_and_update_volume", 1): ("Update volume name and description", "Volume 이름과 설명 변경"),
+    ("CinderVolumes.create_and_upload_volume_to_image", 1): ("Upload a volume to a Glance image", "Volume을 Glance 이미지로 업로드"),
+    ("CinderVolumes.create_nested_snapshots_and_attach_volume", 1): ("Nested snapshots attached to a server", "중첩 snapshot을 서버에 연결"),
+    ("CinderVolumes.create_snapshot_and_attach_volume", 1): ("Snapshot a volume and attach it", "Volume snapshot 후 연결"),
+    ("CinderVolumes.create_volume_and_clone", 1): ("Clone a volume", "Volume 복제"),
+    ("CinderVolumes.create_volume_and_update_readonly_flag", 1): ("Read-only flag", "읽기 전용 플래그"),
+    ("CinderVolumes.create_volume_from_snapshot", 1): ("Volume from a snapshot", "Snapshot에서 volume 생성"),
+    ("CinderVolumes.modify_volume_metadata", 1): ("Volume metadata set/delete", "Volume metadata 설정/삭제"),
+    ("GlanceImages.create_and_deactivate_image", 1): ("Image deactivate", "이미지 비활성화"),
+    ("GlanceImages.create_and_delete_image", 1): ("Image upload/delete time", "이미지 업로드/삭제 시간"),
+    ("GlanceImages.create_and_download_image", 1): ("Image download", "이미지 다운로드"),
+    ("GlanceImages.create_and_update_image", 1): ("Image upload and update", "이미지 업로드 및 변경"),
+    ("GlanceImages.create_image_and_boot_instances", 1): ("Upload an image and boot two servers from it", "이미지 업로드 후 서버 2대 부팅"),
+    ("GlanceImages.import_and_delete_image", 1): ("Interoperable image import (glance-direct)", "Interoperable image import (glance-direct)"),
+    ("GlanceImages.list_images", 1): ("List images throughput", "이미지 목록 조회 처리량"),
+    ("Gnocchi.get_status", 1): ("Measurement processing status", "측정값 처리 상태 조회"),
+    ("Gnocchi.list_capabilities", 1): ("List aggregation methods", "집계 방식 목록 조회"),
+    ("GnocchiArchivePolicy.create_delete_archive_policy", 1): ("Archive policy create/delete", "Archive policy 생성/삭제"),
+    ("GnocchiArchivePolicyRule.create_delete_archive_policy_rule", 1): ("Archive policy rule create/delete", "Archive policy rule 생성/삭제"),
+    ("GnocchiMetric.create_delete_metric", 1): ("Metric create/delete throughput", "Metric 생성/삭제 처리량"),
+    ("GnocchiResource.create_delete_resource", 1): ("Resource create/delete", "Resource 생성/삭제"),
+    ("GnocchiResourceType.create_delete_resource_type", 1): ("Resource type create/delete", "Resource type 생성/삭제"),
+    ("HeatStacks.create_and_delete_stack", 1): ("Stack with network, server and attached volume", "Network, 서버, 연결된 volume이 있는 stack"),
+    ("HeatStacks.create_and_delete_stack", 2): ("Stack create/delete time (no cloud resources)", "Stack 생성/삭제 시간 (클라우드 리소스 없음)"),
+    ("HeatStacks.create_and_list_stack", 1): ("Stack create and list", "Stack 생성 및 목록 조회"),
+    ("HeatStacks.create_check_delete_stack", 1): ("Stack check", "Stack check"),
+    ("HeatStacks.create_snapshot_restore_delete_stack", 1): ("Stack snapshot and restore", "Stack snapshot 및 복원"),
+    ("HeatStacks.create_stack_and_list_output", 1): ("List stack outputs", "Stack output 목록 조회"),
+    ("HeatStacks.create_stack_and_list_output_via_API", 1): ("List stack outputs (output API)", "Stack output 목록 조회 (output API)"),
+    ("HeatStacks.create_stack_and_scale", 1): ("Auto scaling: scale up via policy webhook", "Auto scaling: policy webhook으로 scale up"),
+    ("HeatStacks.create_stack_and_scale", 2): ("Auto scaling: scale down via policy webhook", "Auto scaling: policy webhook으로 scale down"),
+    ("HeatStacks.create_stack_and_show_output", 1): ("Show a stack output", "Stack output 조회"),
+    ("HeatStacks.create_stack_and_show_output_via_API", 1): ("Show a stack output (output API)", "Stack output 조회 (output API)"),
+    ("HeatStacks.create_suspend_resume_delete_stack", 1): ("Stack suspend and resume", "Stack suspend 및 resume"),
+    ("HeatStacks.create_update_delete_stack", 1): ("Stack update", "Stack 변경"),
+    ("HeatStacks.list_stacks_and_events", 1): ("List events of stacks", "Stack event 목록 조회"),
+    ("HeatStacks.list_stacks_and_resources", 1): ("List resources of stacks", "Stack resource 목록 조회"),
+    ("KeystoneBasic.add_and_remove_user_role", 1): ("Role assignment add/remove", "Role 할당 추가/제거"),
+    ("KeystoneBasic.authenticate_user_and_validate_token", 1): ("Token issue and validate throughput", "Token 발급 및 검증 처리량"),
+    ("KeystoneBasic.create_add_and_list_user_roles", 1): ("Add roles to a user and list them", "사용자 role 추가 및 목록 조회"),
+    ("KeystoneBasic.create_and_delete_ec2credential", 1): ("EC2 credential create/delete", "EC2 credential 생성/삭제"),
+    ("KeystoneBasic.create_and_delete_role", 1): ("Role create/delete", "Role 생성/삭제"),
+    ("KeystoneBasic.create_and_delete_service", 1): ("Service catalog entry create/delete", "Service catalog 항목 생성/삭제"),
+    ("KeystoneBasic.create_and_list_users", 1): ("User create and list", "사용자 생성 및 목록 조회"),
+    ("KeystoneBasic.create_and_update_user", 1): ("User update", "사용자 변경"),
+    ("KeystoneBasic.create_update_and_delete_tenant", 1): ("Project create/update/delete", "Project 생성/변경/삭제"),
+    ("KeystoneBasic.create_user_set_enabled_and_delete", 1): ("User enable/disable", "사용자 활성화/비활성화"),
+    ("KeystoneBasic.create_user_update_password", 1): ("User password change", "사용자 비밀번호 변경"),
+    ("KeystoneBasic.get_entities", 1): ("Get project, user, role and service by ID", "ID로 project, 사용자, role, service 조회"),
+    ("NeutronNetworks.associate_and_dissociate_floating_ips", 1): ("Floating IP associate/dissociate", "Floating IP 연결/해제"),
+    ("NeutronNetworks.create_and_bind_ports", 1): ("Bind ports to an agent host", "Port를 agent 호스트에 바인딩"),
+    ("NeutronNetworks.create_and_delete_floating_ips", 1): ("Floating IP create/delete time", "Floating IP 생성/삭제 시간"),
+    ("NeutronNetworks.create_and_delete_networks", 1): ("Network create/delete time", "Network 생성/삭제 시간"),
+    ("NeutronNetworks.create_and_delete_ports", 1): ("Port create/delete time", "Port 생성/삭제 시간"),
+    ("NeutronNetworks.create_and_delete_routers", 1): ("Router create/delete time", "Router 생성/삭제 시간"),
+    ("NeutronNetworks.create_and_update_networks", 1): ("Network update", "Network 변경"),
+    ("NeutronNetworks.create_and_update_ports", 1): ("Port update", "Port 변경"),
+    ("NeutronNetworks.create_and_update_routers", 1): ("Router update", "Router 변경"),
+    ("NeutronNetworks.create_and_update_subnets", 1): ("Subnet update", "Subnet 변경"),
+    ("NeutronNetworks.list_agents", 1): ("List agents", "Agent 목록 조회"),
+    ("NeutronSecurityGroup.create_and_delete_security_group_rule", 1): ("Security group rule create/delete", "Security group rule 생성/삭제"),
+    ("NeutronSecurityGroup.create_and_update_security_groups", 1): ("Security group update", "Security group 변경"),
+    ("NovaAggregates.create_and_delete_aggregate", 1): ("Aggregate create/delete", "Aggregate 생성/삭제"),
+    ("NovaAvailabilityZones.list_availability_zones", 1): ("List availability zones", "Availability zone 목록 조회"),
+    ("NovaFlavors.create_and_delete_flavor", 1): ("Flavor create/delete", "Flavor 생성/삭제"),
+    ("NovaFlavors.create_flavor_and_add_tenant_access", 1): ("Private flavor access", "Private flavor 접근 권한"),
+    ("NovaFlavors.create_flavor_and_set_keys", 1): ("Flavor extra specs", "Flavor extra spec 설정"),
+    ("NovaHypervisors.list_and_get_hypervisors", 1): ("List hypervisors and show each", "Hypervisor 목록 및 상세 조회"),
+    ("NovaHypervisors.list_and_get_uptime_hypervisors", 1): ("Hypervisor uptime", "Hypervisor uptime 조회"),
+    ("NovaHypervisors.list_and_search_hypervisors", 1): ("Search hypervisors by host name", "호스트 이름으로 hypervisor 검색"),
+    ("NovaHypervisors.statistics_hypervisors", 1): ("Hypervisor statistics", "Hypervisor 통계 조회"),
+    ("NovaKeypair.boot_and_delete_server_with_keypair", 1): ("Boot a server with a keypair", "Keypair로 서버 부팅"),
+    ("NovaKeypair.create_and_delete_keypair", 1): ("Keypair create/delete", "Keypair 생성/삭제"),
+    ("NovaServerGroups.create_and_delete_server_group", 1): ("Server group create/delete", "Server group 생성/삭제"),
+    ("NovaServers.boot_and_bounce_server", 1): ("Server stop/start, reboot, pause, suspend, lock, rescue, shelve", "서버 stop/start, reboot, pause, suspend, lock, rescue, shelve"),
+    ("NovaServers.boot_and_delete_multiple_servers", 1): ("Boot several servers in one request", "한 번의 요청으로 여러 서버 부팅"),
+    ("NovaServers.boot_and_delete_server", 1): ("Server boot/delete time (image-backed)", "서버 부팅/삭제 시간 (이미지 기반)"),
+    ("NovaServers.boot_and_get_console_output", 1): ("Server console output", "서버 console 출력 조회"),
+    ("NovaServers.boot_and_get_console_url", 1): ("noVNC console URL", "noVNC console URL 조회"),
+    ("NovaServers.boot_and_rebuild_server", 1): ("Rebuild a server", "서버 rebuild"),
+    ("NovaServers.boot_and_update_server", 1): ("Update server name and description", "서버 이름과 설명 변경"),
+    ("NovaServers.boot_server_and_attach_interface", 1): ("Hot-plug a network interface", "Network interface hot-plug"),
+    ("NovaServers.boot_server_associate_and_dissociate_floating_ip", 1): ("Floating IP associate/dissociate on a server", "서버에 floating IP 연결/해제"),
+    ("NovaServers.boot_server_attach_created_volume_and_extend", 1): ("Extend a volume attached to a running server", "실행 중인 서버에 연결된 volume 확장"),
+    ("NovaServers.boot_server_attach_volume_and_list_attachments", 1): ("Attach two volumes and list attachments", "Volume 2개 연결 및 연결 목록 조회"),
+    ("NovaServers.boot_server_from_volume_and_delete", 1): ("Server boot/delete time (volume-backed)", "서버 부팅/삭제 시간 (volume 기반)"),
+    ("NovaServers.boot_server_from_volume_snapshot", 1): ("Boot from a volume snapshot", "Volume snapshot에서 부팅"),
+    ("NovaServers.list_servers", 1): ("List servers throughput", "서버 목록 조회 처리량"),
+    ("NovaServers.snapshot_server", 1): ("Snapshot a server and boot from it", "서버 snapshot 후 그 이미지로 부팅"),
+    ("NovaServices.list_services", 1): ("List compute services", "Compute service 목록 조회"),
+    ("Octavia.create_and_delete_loadbalancers", 1): ("Load balancer provisioning time", "Load balancer 프로비저닝 시간"),
+    ("Octavia.create_and_stats_loadbalancers", 1): ("Load balancer (amphora) create and stats", "Load balancer(amphora) 생성 및 통계 조회"),
+    ("Octavia.create_and_update_loadbalancers", 1): ("Load balancer update (leaves resources, see ToDo)", "Load balancer 변경 (리소스 남음, ToDo 참고)"),
+    ("Quotas.cinder_get", 1): ("Get Cinder quotas", "Cinder quota 조회"),
+    ("Quotas.cinder_update", 1): ("Update Cinder quotas", "Cinder quota 변경"),
+    ("Quotas.cinder_update_and_delete", 1): ("Update and reset Cinder quotas", "Cinder quota 변경 및 초기화"),
+    ("Quotas.neutron_update", 1): ("Update Neutron quotas", "Neutron quota 변경"),
+    ("Quotas.nova_get", 1): ("Get Nova quotas", "Nova quota 조회"),
+    ("Quotas.nova_update", 1): ("Update Nova quotas", "Nova quota 변경"),
+    ("Quotas.nova_update_and_delete", 1): ("Update and reset Nova quotas", "Nova quota 변경 및 초기화"),
+    ("ReadOnlyAPI.barbican", 1): ("Read API load: secrets, containers, orders", "조회 API 부하: secret, container, order"),
+    ("ReadOnlyAPI.cinder", 1): ("Read API load: volumes, snapshots, backups, types, QoS, services, zones", "조회 API 부하: volume, snapshot, backup, type, QoS, service, zone"),
+    ("ReadOnlyAPI.glance", 1): ("Read API load: images, stores", "조회 API 부하: image, store"),
+    ("ReadOnlyAPI.gnocchi", 1): ("Read API load: metrics, resources, types, policies, rules, status", "조회 API 부하: metric, resource, type, policy, rule, status"),
+    ("ReadOnlyAPI.heat", 1): ("Read API load: stacks, resource types, template versions, services", "조회 API 부하: stack, resource type, template version, service"),
+    ("ReadOnlyAPI.keystone", 1): ("Read API load: projects, users, roles, services, endpoints", "조회 API 부하: project, user, role, service, endpoint"),
+    ("ReadOnlyAPI.neutron", 1): ("Read API load: networks, subnets, ports, routers, floating IPs, security groups and rules, agents, extensions", "조회 API 부하: network, subnet, port, router, floating IP, security group·rule, agent, extension"),
+    ("ReadOnlyAPI.nova", 1): ("Read API load: servers, flavors, keypairs, server groups, zones, hypervisors, services, aggregates", "조회 API 부하: server, flavor, keypair, server group, zone, hypervisor, service, aggregate"),
+    ("ReadOnlyAPI.octavia", 1): ("Read API load: load balancers, listeners, pools, health monitors, amphorae, providers, flavors", "조회 API 부하: load balancer, listener, pool, health monitor, amphora, provider, flavor"),
+    ("ReadOnlyAPI.placement", 1): ("Read API load: resource providers, resource classes, traits", "조회 API 부하: resource provider, resource class, trait"),
+    ("VMTasks.boot_runcommand_delete", 1): ("Boot, floating IP, SSH, metadata service, delete", "부팅, floating IP, SSH, metadata service, 삭제"),
+    ("VMTasks.dd_load_test", 1): ("dd write/read load inside the guest", "게스트 내부 dd 쓰기/읽기 부하"),
+}
+
+
+def load_workloads():
+    """Workloads of the task rendered with its default arguments."""
+    with open(TASK) as f:
+        template = f.read()
+    rapi = api.API(skip_db_check=True)
+    rendered = rapi.task.render_template(task_template=template,
+                                         template_dir=ROOT)
+    task = yaml.safe_load(rendered)
+    rows, seen = [], collections.Counter()
+    for subtask in task["subtasks"]:
+        tag = ""
+        for wl in subtask["workloads"]:
+            (name, _), = wl["scenario"].items()
+            desc = wl.get("description", "")
+            # A description starting with [F]/[P] applies to the following
+            # workloads of the subtask until the next one.
+            if desc[:3] in ("[F]", "[P]"):
+                tag = desc[:3]
+            seen[name] += 1
+            runner = next(iter(wl["runner"].values()))
+            rows.append({"name": name, "n": seen[name], "tag": tag,
+                         "times": runner["times"],
+                         "concurrency": runner["concurrency"]})
+    return rows
+
+
+def table(rows, lang):
+    lines = [HEADERS[lang], "|---|---|---|---|---|"]
+    prev = None
+    for r in sorted(rows, key=lambda r: (r["name"], r["n"])):
+        cat, method = r["name"].split(".", 1)
+        if r["n"] > 1:
+            method += f"-{r['n']}"  # as the report names it
+        objective = OBJECTIVES[(r["name"], r["n"])][lang == "ko"]
+        lines.append(f"| {cat if cat != prev else ''} | `{method}` | "
+                     f"`{r['tag']}` | {r['times']} × {r['concurrency']} | "
+                     f"{objective} |")
+        prev = cat
+    return "\n".join(lines)
+
+
+def replace_block(text, block, path):
+    if text.count(START) != 1 or text.count(END) != 1:
+        sys.exit(f"{path}: expected one {START} and one {END}")
+    head, rest = text.split(START)
+    _, tail = rest.split(END)
+    return f"{head}{START}\n{block}\n{END}{tail}"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--check", action="store_true",
+                        help="only compare; exit 1 if a README is outdated")
+    args = parser.parse_args()
+
+    rows = load_workloads()
+    keys = {(r["name"], r["n"]) for r in rows}
+    missing = sorted(keys - set(OBJECTIVES))
+    unused = sorted(set(OBJECTIVES) - keys)
+    if missing or unused:
+        for k in missing:
+            print(f"missing objective: {k}", file=sys.stderr)
+        for k in unused:
+            print(f"unused objective:  {k}", file=sys.stderr)
+        sys.exit("edit OBJECTIVES in this script, then run it again")
+
+    outdated = []
+    for lang, path in READMES.items():
+        with open(path) as f:
+            old = f.read()
+        new = replace_block(old, table(rows, lang), path)
+        if new != old:
+            outdated.append(os.path.basename(path))
+            if not args.check:
+                with open(path, "w") as f:
+                    f.write(new)
+
+    fixed1 = collections.Counter(
+        r["tag"] for r in rows if r["times"] == 1 and r["concurrency"] == 1)
+    print(f"workloads: {len(rows)}, iterations: "
+          f"{sum(r['times'] for r in rows)}, "
+          f"[F]: {sum(r['tag'] == '[F]' for r in rows)} "
+          f"({fixed1['[F]']} with 1 iteration), "
+          f"[P]: {sum(r['tag'] == '[P]' for r in rows)}")
+    if args.check:
+        print(f"outdated: {', '.join(outdated)}" if outdated else "up to date")
+        return 1 if outdated else 0
+    print(f"updated: {', '.join(outdated)}" if outdated else "no change")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

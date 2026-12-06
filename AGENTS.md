@@ -45,7 +45,8 @@ the repository contains and how it is used.
   case-insensitive.
 - Custom scenarios live in `plugins/` and only where rally-openstack has
   none (currently read-only API load). They must create nothing, or clean up
-  everything they create.
+  everything they create. They add to Rally's own scenarios and never
+  replace them, even where calls overlap.
 - Finish what you start: handle the full case, not a partial one.
 
 ## Language and docs
@@ -58,4 +59,17 @@ the repository contains and how it is used.
   comments in `.pre-commit-config.yaml` are in Korean.
 - Keep README.md (English) and README.ko.md (Korean) equivalent; update both
   together.
+- The workload appendix of both READMEs is generated; never edit the table
+  between the `workload-table` markers by hand. After any change to the task
+  (workloads, descriptions, default arguments, switches):
+  1. Run `scripts/gen-workload-table --check` (venv activated).
+  2. If it names missing or unused objectives, edit `OBJECTIVES` in the
+     script: add English and Korean text for new workloads, remove entries of
+     removed ones. Keys are (scenario, n-th workload of that scenario in the
+     task), so inserting a workload before another of the same scenario
+     shifts the keys after it.
+  3. Run `scripts/gen-workload-table` to update both READMEs, then `--check`
+     again; it must print "up to date".
+  4. Compare the counts it prints (workloads, iterations, [F]/[P]) with Load
+     and Coverage in both READMEs and update those by hand.
 - Keep docs short and clear.
