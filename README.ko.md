@@ -86,21 +86,27 @@ task는 `rally task report <task-uuid> --out <file>`로 지정합니다(UUID는
 ### rally-task (선택 사항)
 
 `scripts/rally-task`는 Rally에 포함되지 않은 로컬 편의용 wrapper입니다. 인자를
-`rally task`에 그대로 전달하고, 이 저장소의 `plugins/`를 `RALLY_PLUGIN_PATHS`에
+(자체 옵션 `--index` 제외) `rally task`에 그대로 전달하고, 이 저장소의 `plugins/`를 `RALLY_PLUGIN_PATHS`에
 추가하므로 `--plugin-paths`가 필요 없습니다. `start`/`restart` 후에는 report를
 web root(기본값 `/var/www/html`, `RALLY_TASK_WEB_ROOT`로 변경 가능)에 같은 이름의
-두 형식, `<확장자를 제외한 task 파일명>-<시작 시각>.html`과 `.json`으로 기록하고
-`index.html`을 HTML 파일로 링크합니다. 시작 시각은 UTC이며
-(`2026-12-06T15-54-48UTC`: ISO 8601에서 `:`를 `-`로 바꾼 형식. `:`은 Windows 파일
-이름, `scp`/`tar` 인자, 상대 URL에서 문제가 됨), 따라서 이전 report는 남습니다. JSON 파일(HTML의 약 4배
-크기)로 Rally database 없이도 report를 다시 만들 수 있습니다:
-`rally task report <file>.json --out <file>.html`. 명령 없이 task 파일만 주면
-거부합니다. 필요할 때만 사용하면 되며, 자세한 내용은 `rally-task --help`로
-확인합니다.
+두 형식, `<확장자를 제외한 task 파일명>-<시작 시각>.html`과 `.json`으로 기록합니다.
+
+- 시작 시각은 UTC입니다(`2026-12-06T15-54-48UTC`: ISO 8601에서 `:`를 `-`로 바꾼
+  형식. `:`은 Windows 파일 이름, `scp`/`tar` 인자, 상대 URL에서 문제가 됨). 따라서
+  이전 report는 남습니다.
+- JSON 파일(HTML의 약 4배 크기)로 Rally database 없이도 report를 다시 만들 수
+  있습니다: `rally task report <file>.json --out <file>.html`.
+- `--index`(wrapper 자체 옵션이며 Rally에는 전달되지 않음)를 주면 web root의
+  `index.html`도 HTML 파일로 링크합니다. 주지 않으면 `index.html`은 만들거나
+  바꾸지 않습니다.
+- 명령 없이 task 파일만 주면 거부합니다.
+
+필요할 때만 사용하면 되며, 자세한 내용은 `rally-task --help`로 확인합니다.
 
 ```bash
 sudo ln -s "$PWD/scripts/rally-task" /usr/local/bin/rally-task
-rally-task start kolla-single-full.yaml.jinja    # → /var/www/html/kolla-single-full-2026-12-06T15-54-48UTC.{html,json}
+rally-task start kolla-single-full.yaml.jinja            # → /var/www/html/kolla-single-full-2026-12-06T15-54-48UTC.{html,json}
+rally-task start --index kolla-single-full.yaml.jinja    # 같음, 그리고 index.html → HTML 파일
 ```
 
 ### Task 인자

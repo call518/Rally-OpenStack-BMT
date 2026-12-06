@@ -14,24 +14,28 @@ export RALLY_PLUGIN_PATHS="${RALLY_PLUGIN_PATHS:+$RALLY_PLUGIN_PATHS,}$plugin_di
 case "${1-}" in
     ""|--help|-h)
         cat <<EOF
-Usage: rally-task <command> [args...]
+Usage: rally-task <command> [--index] [args...]
 
 Wrapper around 'rally task'. Passes the command and its arguments to
-'rally task' unchanged and adds the following behavior.
+'rally task' unchanged, except its own --index option, and adds the
+following behavior.
 
   start, restart
       Run the task. If the exit code is 0 or 2 and this run created exactly
       one new task, write that task's report to the web root in two formats,
-      HTML and JSON, with the same name, and point index.html there at the
-      HTML one (symbolic link). The name ends with the time the run started,
-      in UTC (YYYY-mm-ddTHH-MM-SSUTC), so earlier reports are kept. The JSON file rebuilds the HTML report even without the Rally
+      HTML and JSON, with the same name. The name ends with the time the run
+      started, in UTC (YYYY-mm-ddTHH-MM-SSUTC), so earlier reports are kept.
+      The JSON file rebuilds the HTML report even without the Rally
       database: rally task report <file>.json --out <file>.html
         start:   <web root>/<task file name without extensions>-<time>.{html,json}
                  (kolla-single-full.yaml.jinja ->
                   kolla-single-full-2026-12-06T15-54-48UTC.html and .json)
         restart, or start from stdin:
                  <web root>/task-<new task UUID>-<time>.{html,json}
-      An existing index.html that is not a symbolic link is left unchanged.
+      --index (this wrapper's option, not passed to Rally): also point
+      <web root>/index.html at the HTML report (symbolic link). Without it,
+      index.html is not created or changed. An existing index.html that is
+      not a symbolic link is left unchanged.
       No report is written with --no-use or --help.
 
   Other commands (validate, status, abort, report, list, ...)
@@ -57,6 +61,7 @@ Exit code: the exit code of 'rally task'.
 Examples:
   rally-task validate kolla-single-full.yaml.jinja
   rally-task start kolla-single-full.yaml.jinja
+  rally-task start --index kolla-single-full.yaml.jinja   # also index.html
   rally-task status
 
 Rally commands:       rally task --help
@@ -82,6 +87,29 @@ case "${1-}" in
     start|restart) ;;
     *) exec rally task "$@" ;;
 esac
+
+# Take this wrapper's --index option out of the arguments; Rally does not
+# know it. Values of Rally options (e.g. "--tag --index") and arguments after
+# "--" are kept as they are.
+make_index=false
+args=("$1")
+skip_value=false
+after_dashdash=false
+for arg in "${@:2}"; do
+    if $after_dashdash || $skip_value; then
+        args+=("$arg")
+        skip_value=false
+        continue
+    fi
+    case "$arg" in
+        --index) make_index=true ;;
+        --) after_dashdash=true; args+=("$arg") ;;
+        --env|--deployment|--task|--filename|--task-args|--task-args-file|--tag|--scenario)
+            skip_value=true; args+=("$arg") ;;
+        *) args+=("$arg") ;;
+    esac
+done
+set -- "${args[@]}"
 
 # Skip the automatic report for help and --no-use runs.
 for arg in "${@:2}"; do
@@ -162,11 +190,14 @@ case "$task_rc" in
             # JSON keeps the full results; "rally task report <file>.json"
             # rebuilds the HTML report even without the Rally database.
             rally task report --uuid "$new_tasks" --json --out "$web_root/$base.json" || exit $?
-            index="$web_root/index.html"
-            if [ -e "$index" ] && [ ! -L "$index" ]; then
-                echo "rally-task: $index is not a symbolic link; left unchanged. Report: $web_root/$report_file" >&2
-            else
-                ln -sfn -- "$report_file" "$index" || exit $?
+            echo "rally-task: report: $web_root/$base.html, $web_root/$base.json" >&2
+            if $make_index; then
+                index="$web_root/index.html"
+                if [ -e "$index" ] && [ ! -L "$index" ]; then
+                    echo "rally-task: $index is not a symbolic link; left unchanged." >&2
+                else
+                    ln -sfn -- "$report_file" "$index" || exit $?
+                fi
             fi
         else
             echo "rally-task: no single new task found; report not generated." >&2
