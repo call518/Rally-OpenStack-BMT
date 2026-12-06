@@ -224,4 +224,5 @@ __marimo__/
 
 index.html
 rally.sqlite
-kolla-single-env.yaml
+env*.yaml
+env*.yml

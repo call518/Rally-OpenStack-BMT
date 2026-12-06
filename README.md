@@ -11,11 +11,12 @@ and run against a Kolla-Ansible cloud (environment `OpenStack-Kolla-Single`).
 | `kolla-single-full.yaml.jinja` | The task (Rally task format v2, Jinja2 template) |
 | `templates/heat/` | Heat templates used by the Heat workloads |
 | `scripts/rally-task` | Optional convenience wrapper (see [rally-task](#rally-task-optional)) |
-| `kolla-single-env.yaml.template` | Sample Rally environment spec |
+| `env.yaml.template` | Sample Rally environment spec |
 | `rally.conf.template` | Sample Rally configuration (database location) |
 
-`kolla-single-env.yaml` (credentials), `rally.sqlite` and `index.html` are
-git-ignored.
+`env.yaml` (credentials), `rally.sqlite` and `index.html` are
+git-ignored. Additional environment specs named `env*.yaml` (e.g.
+`env.prod.yaml`) are git-ignored too.
 
 ## Requirements
 
@@ -40,13 +41,15 @@ source .venv/bin/activate
 #    a reboot or temp cleanup can delete.
 mkdir -p ~/.rally
 cp rally.conf.template ~/.rally/rally.conf
-#    set "connection" to the absolute path of the rally.sqlite file to use
+#    set "connection" to the absolute path of the rally.sqlite file to use,
+#    with FOUR slashes: sqlite:////abs/path/rally.sqlite
+#    (three slashes make the path relative to the current directory)
 rally db create            # only for a new, empty database
 
 # 3. Environment
-cp kolla-single-env.yaml.template kolla-single-env.yaml
+cp env.yaml.template env.yaml
 #    fill in auth_url, passwords and users
-rally env create --name OpenStack-Kolla-Single --spec kolla-single-env.yaml
+rally env create --name OpenStack-Kolla-Single --spec env.yaml
 rally env check
 ```
 
@@ -210,9 +213,15 @@ task, so check for leftover `rally` named resources after each run.
 
 ## Appendix: pre-commit
 
-Not needed to run the tests. `.pre-commit-config.yaml` runs
-[gitleaks](https://github.com/gitleaks/gitleaks) on each commit to block
-committed secrets. `pre-commit` is installed with the Setup step 1.
+Not needed to run the tests. `.pre-commit-config.yaml` runs two hooks on
+each commit; `pre-commit` is installed with the Setup step 1.
+
+- [gitleaks](https://github.com/gitleaks/gitleaks): blocks secrets in the
+  staged changes. `.gitleaks.toml` adds a rule for YAML `password` values,
+  which the default rules miss.
+- `forbid-credential-files`: blocks `env*.yaml`, `*.sqlite` and `rally.conf`.
+
+Hooks check only tracked or staged files; untracked files are not checked.
 
 ```bash
 pre-commit install          # once per clone, and again after recreating .venv

@@ -11,10 +11,11 @@
 | `kolla-single-full.yaml.jinja` | Task (Rally task format v2, Jinja2 template) |
 | `templates/heat/` | Heat workload가 사용하는 Heat template |
 | `scripts/rally-task` | 선택 사항인 편의용 wrapper ([rally-task](#rally-task-선택-사항) 참고) |
-| `kolla-single-env.yaml.template` | Rally environment spec 샘플 |
+| `env.yaml.template` | Rally environment spec 샘플 |
 | `rally.conf.template` | Rally 설정 샘플 (database 위치) |
 
-`kolla-single-env.yaml`(인증 정보), `rally.sqlite`, `index.html`은 git에서
+`env.yaml`(인증 정보), `rally.sqlite`, `index.html`은 git에서
+제외됩니다. `env*.yaml` 형식의 추가 environment spec(예: `env.prod.yaml`)도
 제외됩니다.
 
 ## 요구 사항
@@ -40,13 +41,15 @@ source .venv/bin/activate
 #    경로)를 사용하며, 재부팅이나 임시 파일 정리 시 삭제될 수 있습니다.
 mkdir -p ~/.rally
 cp rally.conf.template ~/.rally/rally.conf
-#    "connection"을 사용할 rally.sqlite 파일의 절대 경로로 수정
+#    "connection"을 사용할 rally.sqlite 파일의 절대 경로로 수정.
+#    슬래시 4개 필수: sqlite:////절대/경로/rally.sqlite
+#    (3개면 현재 디렉터리 기준 상대 경로가 됨)
 rally db create            # 새 빈 database일 때만
 
 # 3. Environment
-cp kolla-single-env.yaml.template kolla-single-env.yaml
+cp env.yaml.template env.yaml
 #    auth_url, 비밀번호, users 입력
-rally env create --name OpenStack-Kolla-Single --spec kolla-single-env.yaml
+rally env create --name OpenStack-Kolla-Single --spec env.yaml
 rally env check
 ```
 
@@ -208,8 +211,14 @@ Cleanup 실패는 경고 로그로만 남고 task를 실패시키지 않으므�
 ## 부록: pre-commit
 
 테스트 실행에는 필요하지 않습니다. `.pre-commit-config.yaml`은 커밋할 때마다
-[gitleaks](https://github.com/gitleaks/gitleaks)를 실행하여 비밀 정보가 커밋되는
-것을 막습니다. `pre-commit`은 설정 1단계에서 함께 설치됩니다.
+hook 두 개를 실행합니다. `pre-commit`은 설정 1단계에서 함께 설치됩니다.
+
+- [gitleaks](https://github.com/gitleaks/gitleaks): stage된 변경의 비밀 정보를
+  막습니다. 기본 규칙이 놓치는 YAML `password` 값은 `.gitleaks.toml`에 추가한
+  규칙으로 잡습니다.
+- `forbid-credential-files`: `env*.yaml`, `*.sqlite`, `rally.conf`를 막습니다.
+
+Hook은 추적 중이거나 stage된 파일만 검사하며, untracked 파일은 검사하지 않습니다.
 
 ```bash
 pre-commit install          # clone마다 1회, .venv를 다시 만든 후에도 다시 실행

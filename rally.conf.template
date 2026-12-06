@@ -18,5 +18,11 @@
 
 [database]
 # SQLite file that holds Rally environments and task results.
-# Four slashes: "sqlite:///" followed by an absolute path.
+# An absolute path needs FOUR slashes after "sqlite:":
+#   "sqlite://" (scheme) + "/" (separator; empty host) + "/path/to/rally.sqlite"
+#   sqlite:////root/rally/rally.sqlite   -> /root/rally/rally.sqlite
+#   sqlite:///root/rally/rally.sqlite    -> root/rally/rally.sqlite, relative to
+#                                           the current directory (wrong)
+# With three slashes Rally fails with "unable to open database file" or
+# silently uses a different file depending on the directory it runs in.
 connection = sqlite:////path/to/rally.sqlite

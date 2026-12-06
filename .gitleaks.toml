@@ -1,0 +1,18 @@
+# gitleaks configuration, loaded automatically from the repository root
+# (also by the pre-commit gitleaks hook).
+#
+# Keeps all default rules and adds one: the default rules do not detect short
+# plain passwords such as those in a Rally environment spec.
+
+[extend]
+useDefault = true
+
+# Password value in YAML ("password:", "passwd:", "pass:"). Values starting
+# with "<", "{", "[" or "`" are placeholders or structures (e.g. "<admin-password>"
+# in env.yaml.template) and are not reported.
+[[rules]]
+id = "yaml-password"
+description = "Password value in a YAML file (e.g. a Rally environment spec)"
+regex = '''(?i)\bpass(?:word|wd)?\s*:\s*["']?([^\s"'`<>{}\[\]#][^\s"'`#]*)'''
+secretGroup = 1
+keywords = ["pass"]

@@ -21,7 +21,7 @@ the repository contains and how it is used.
 - After a run the cloud must be back in its pre-test state. Do not add
   scenarios that leave resources behind or change shared infrastructure;
   if one is needed, put it behind a switch that is off by default.
-- Never commit or print credentials. `kolla-single-env.yaml` and
+- Never commit or print credentials. `env.yaml` and
   `rally.sqlite` hold credentials and stay git-ignored; use the `.template`
   files for samples.
 - Ask before any action that changes the cloud outside a Rally run (e.g.
