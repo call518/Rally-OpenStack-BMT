@@ -1,0 +1,220 @@
+# Rally-OpenStack-BMT
+
+A single [Rally](https://rally.readthedocs.io/) task that runs functional and
+performance tests against every OpenStack service of a cloud. It is developed
+and run against a Kolla-Ansible cloud (environment `OpenStack-Kolla-Single`).
+
+## Files
+
+| Path | Purpose |
+|---|---|
+| `kolla-single-full.yaml.jinja` | The task (Rally task format v2, Jinja2 template) |
+| `templates/heat/` | Heat templates used by the Heat workloads |
+| `scripts/rally-task` | Optional convenience wrapper (see [rally-task](#rally-task-optional)) |
+| `kolla-single-env.yaml.template` | Sample Rally environment spec |
+| `rally.conf.template` | Sample Rally configuration (database location) |
+
+`kolla-single-env.yaml` (credentials), `rally.sqlite` and `index.html` are
+git-ignored.
+
+## Requirements
+
+- Python 3.11 or later with `rally-openstack` in `.venv` (it installs `rally`
+  as a dependency). Tested with rally-openstack 4.1.0 and rally 5.2.0; other
+  versions may rename or change scenarios.
+- Network access from the Rally host to the cloud APIs, including the Heat CFN
+  API (`heat-api-cfn`, port 8000), which the autoscaling workloads call
+- Admin credentials for the cloud
+- A web server to view HTML reports in a browser (optional)
+
+## Setup
+
+```bash
+# 1. Virtual environment
+uv venv --seed --python 3.12 .venv
+uv pip install --python .venv rally-openstack pre-commit
+source .venv/bin/activate
+
+# 2. Rally database location
+#    Without a config file Rally uses /tmp/rally.sqlite ($TMPDIR if set), which
+#    a reboot or temp cleanup can delete.
+mkdir -p ~/.rally
+cp rally.conf.template ~/.rally/rally.conf
+#    set "connection" to the absolute path of the rally.sqlite file to use
+rally db create            # only for a new, empty database
+
+# 3. Environment
+cp kolla-single-env.yaml.template kolla-single-env.yaml
+#    fill in auth_url, passwords and users
+rally env create --name OpenStack-Kolla-Single --spec kolla-single-env.yaml
+rally env check
+```
+
+## Usage
+
+Run from the repository root with the venv activated: Heat template paths are
+relative to the current directory.
+
+```bash
+rally task validate kolla-single-full.yaml.jinja
+rally task start kolla-single-full.yaml.jinja
+rally task report --out kolla-single-full.html    # report of the last task
+```
+
+`rally task start` exits with 0 on success and 2 on an SLA failure.
+`rally task report` without a UUID uses the last started task; for another
+one, run `rally task report <task-uuid> --out <file>` (`rally task list`
+shows the UUIDs).
+
+### rally-task (optional)
+
+`scripts/rally-task` is a local convenience wrapper, not part of Rally. It
+passes its arguments to `rally task` and, after `start`/`restart`, writes the
+HTML report to a web root (default `/var/www/html`, override with
+`RALLY_TASK_WEB_ROOT`) as `<task file name without extensions>.html` and links
+`index.html` to it. It refuses a task file given without a command. Use it or
+not as you prefer; `rally-task --help` describes it.
+
+```bash
+sudo ln -s "$PWD/scripts/rally-task" /usr/local/bin/rally-task
+rally-task start kolla-single-full.yaml.jinja    # → /var/www/html/kolla-single-full.html
+```
+
+### Task arguments
+
+Pass with `--task-args '{"name": value, ...}'`.
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `image_name` | `cirros-0.6.3-x86_64` | Image for servers |
+| `flavor_name` | `m1.tiny` | Flavor for servers |
+| `image_username` | `cirros` | SSH user of the image |
+| `floating_network` | `public-external-net` | External network |
+
+Load arguments are described in [Load](#load).
+
+Switches (`true` runs, `false` skips):
+
+| Switch | Default |
+|---|---|
+| `enable_keystone`, `enable_token_validation`, `enable_nova`, `enable_cinder`, `enable_neutron`, `enable_glance`, `enable_heat`, `enable_octavia`, `enable_barbican`, `enable_gnocchi`, `enable_vm_data_plane`, `enable_quotas` | `true` |
+| `enable_nova_aggregate_hosts` | `false` |
+
+`enable_nova_aggregate_hosts` temporarily adds the real compute host to a
+test aggregate (availability zone `nova`). Running servers are not affected,
+but a failed cleanup leaves the host in that aggregate. It runs only when
+`enable_nova` is also true.
+
+```bash
+rally task start kolla-single-full.yaml.jinja --task-args '{"enable_heat": false, "enable_octavia": false}'
+```
+
+## Load
+
+The defaults are a light load sized for a small test cloud: about 1,000
+iterations in total, at most 10 concurrent API requests, and at most 4
+resources of one kind alive at a time. `times` is the number of iterations of
+a workload; `concurrency` is how many iterations run at once.
+
+| Group | Arguments (default) | Workloads | Load per workload |
+|---|---|---|---|
+| Functional `[F]` | `func_times` (2) | 85 workloads (30 more fixed at 1) | `func_times` iterations, 1 at a time |
+| API throughput `[P]` | `api_times` (100), `api_concurrency` (10) | Keystone token issue and validate, Nova and Glance list, Barbican secret and Gnocchi metric create/delete (6) | 100 iterations, 10 at a time |
+| Resource lifecycle `[P]` | `perf_times` (20), `perf_concurrency` (4) | Server boot, volume create (empty, from image), network, port, floating IP, image upload, Heat stack (8) | 20 iterations, 4 at a time |
+| | `router_concurrency` (2) | Router create/delete | `perf_times` iterations, 2 at a time |
+| | `bfv_times` (15) | Boot from volume | 15 iterations, `perf_concurrency` at a time |
+| | `multi_boot_times` (5), `multi_boot_count` (4) | Several servers in one boot request | 5 requests of 4 servers, 1 at a time |
+| Load balancer `[P]` | `lb_times` (2) | Octavia load balancer create/delete | 2 iterations, 1 at a time |
+| Guest I/O `[P]` | `func_times` (2) | `dd` write/read in a guest | 2 iterations, 1 at a time |
+
+### Sizing for a larger cloud
+
+- Concurrency sets the peak load; `times` sets the sample size. Keep `times`
+  at least 5 to 10 times the concurrency so the percentiles are meaningful.
+- `api_concurrency`: scale with the number of API workers and controllers.
+- `perf_concurrency`, `router_concurrency`, `multi_boot_count`: each in-flight
+  iteration holds servers, volumes, networks or routers. The compute capacity
+  (in `flavor_name` units) and the quotas of the environment's project must
+  cover the concurrency plus the existing resources.
+- `bfv_times`: its volumes are deleted only when the workload ends, so
+  `bfv_times` plus the existing volumes must fit the volume quota.
+- Raise the project quotas before raising these values.
+
+Example for a multi-node cloud with raised quotas:
+
+```bash
+rally task start kolla-single-full.yaml.jinja --task-args '{
+  "api_times": 500, "api_concurrency": 50,
+  "perf_times": 100, "perf_concurrency": 20, "router_concurrency": 10,
+  "bfv_times": 50, "multi_boot_count": 10}'
+```
+
+## Reading results
+
+Create the HTML report with `rally task report` (see [Usage](#usage)).
+
+- **SLA**: every workload uses `failure_rate: max 0`. A pass means every
+  iteration succeeded; it says nothing about speed. An SLA failure makes
+  `rally task start` exit with code 2.
+- **Speed**: each workload shows "Load duration", "Full duration" and the
+  "Total durations" table (Min, Median, 90%ile, 95%ile, Max, Avg, Success,
+  Count) for the whole iteration and for each atomic action (one API call or
+  wait).
+- No duration limits are set, because they depend on the cloud. Judge speed
+  against a baseline: run the task once with the same task arguments, keep its
+  UUID, and compare later runs with it.
+
+```bash
+rally task list                                          # find task UUIDs
+rally task report <baseline-uuid> <new-uuid> --out compare.html
+rally task trends <uuid> <uuid> ... --out trends.html
+```
+
+Once a baseline exists, duration limits can be added to a workload's `sla`
+(`max_avg_duration`, `max_seconds_per_iteration`).
+
+## Coverage
+
+134 workloads by default: Keystone, Nova, Cinder, Neutron, Glance, Heat,
+Octavia, Barbican, Gnocchi, quotas, and the VM data plane (boot, floating IP,
+SSH, metadata, dd load). `[F]` workloads check that features work; `[P]`
+workloads measure duration. Every workload has the SLA `failure_rate: max 0`.
+
+Not covered:
+
+- Live/cold migration and resize: need two or more compute hosts; the current
+  test cloud has one.
+- Services not deployed in the current test cloud: Designate, Ceilometer, Neutron BGPVPN, trunk
+  extension, Neutron LBaaS.
+- Scenarios that leave resources behind in rally-openstack 4.1.0:
+  `Octavia.*_pools`, `BarbicanOrders.create_key_and_delete`,
+  `BarbicanContainers.create_and_add`.
+- `NeutronNetworks.set_and_clear_router_gateway`: creates an external network.
+
+The task file header lists the details.
+
+## Cleanup
+
+Rally deletes the resources it created (names starting with `s_rally_` or
+`c_rally_`). Cleanup failures are only logged as warnings and do not fail the
+task, so check for leftover `rally` named resources after each run.
+
+## Notes
+
+- Rally renders only task files with Jinja2. The environment spec and Heat
+  templates are used as plain YAML.
+- `VMTasks.dd_load_test` runs a script that needs `dc`, `top` and `free` in the
+  guest image; it may fail on CirrOS.
+- Quota workloads run in a temporary project, because their cleanup resets
+  quotas to the defaults.
+
+## Appendix: pre-commit
+
+Not needed to run the tests. `.pre-commit-config.yaml` runs
+[gitleaks](https://github.com/gitleaks/gitleaks) on each commit to block
+committed secrets. `pre-commit` is installed with the Setup step 1.
+
+```bash
+pre-commit install          # once per clone, and again after recreating .venv
+pre-commit run --all-files  # optional: first run downloads and builds the hook
+```

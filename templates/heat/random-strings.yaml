@@ -1,0 +1,24 @@
+heat_template_version: 2018-08-31
+
+description: >
+  Two OS::Heat::RandomString resources. Exercises the Heat API and engine
+  without creating cloud resources.
+
+resources:
+  test_string_one:
+    type: OS::Heat::RandomString
+    properties:
+      length: 20
+
+  test_string_two:
+    type: OS::Heat::RandomString
+    properties:
+      length: 20
+
+outputs:
+  string_one:
+    description: Value of test_string_one.
+    value: {get_attr: [test_string_one, value]}
+  string_two:
+    description: Value of test_string_two.
+    value: {get_attr: [test_string_two, value]}

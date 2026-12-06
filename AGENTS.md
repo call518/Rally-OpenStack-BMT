@@ -1,0 +1,55 @@
+# AGENTS.md
+
+Guidelines for AI agents working in this repository. See README.md for what
+the repository contains and how it is used.
+
+## Purpose
+
+- `kolla-single-full.yaml.jinja` is the single task that tests every OpenStack
+  feature the target cloud can run, functional and performance, in one run.
+  Keep it as one task; do not split it into several task files. Only files
+  Rally requires to be separate (e.g. Heat templates) live elsewhere.
+- The task is not limited to single-node clouds. Limits of the current test
+  cloud (e.g. one compute host) are facts about that environment, not design
+  goals; describe them as such.
+- Coverage is "everything possible". When excluding a scenario, state the
+  reason in the task file header (not deployed, single host, leaves
+  resources behind, touches shared infrastructure).
+
+## Safety
+
+- After a run the cloud must be back in its pre-test state. Do not add
+  scenarios that leave resources behind or change shared infrastructure;
+  if one is needed, put it behind a switch that is off by default.
+- Never commit or print credentials. `kolla-single-env.yaml` and
+  `rally.sqlite` hold credentials and stay git-ignored; use the `.template`
+  files for samples.
+- Ask before any action that changes the cloud outside a Rally run (e.g.
+  deleting leftovers) and before editing files outside this repository
+  (e.g. `~/.rally/rally.conf`).
+
+## Implementation
+
+- Check behavior against the versions installed in `.venv` (currently
+  rally-openstack 4.1.0 and rally 5.2.0), not other versions or memory. When
+  they change, re-check the version notes in the READMEs and the task header.
+- Validate every task change with `rally task validate` before reporting it
+  done. Validation does not prove a run succeeds; say what was not run.
+- Task arguments: use `x or default` for values and `x | default(...)` for
+  booleans, so that an explicit `false` is kept.
+- `scripts/rally-task`: `start`/`restart` must always be explicit. Commands
+  are case-sensitive (lowercase only); file names and extensions are
+  case-insensitive.
+- Finish what you start: handle the full case, not a partial one.
+
+## Language and docs
+
+- Write all documentation and examples with the official `rally` commands
+  (`rally task start ...`). `scripts/rally-task` is only a local convenience
+  wrapper (runs `rally task` and writes the HTML report named after the task
+  file); mention it briefly as optional, never as the way to run the task.
+- English for code, comments, script messages and help text. Exception: the
+  comments in `.pre-commit-config.yaml` are in Korean.
+- Keep README.md (English) and README.ko.md (Korean) equivalent; update both
+  together.
+- Keep docs short and clear.

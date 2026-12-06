@@ -1,0 +1,25 @@
+# Sample Rally environment spec for an existing OpenStack cloud.
+#
+#   cp kolla-single-env.yaml.template kolla-single-env.yaml
+#   edit the values below (kolla-single-env.yaml is git-ignored)
+#   rally env create --name OpenStack-Kolla-Single --spec kolla-single-env.yaml
+#   rally env check
+#
+# "admin" is the cloud administrator. "users" lists existing users the
+# scenarios run as; when it is set, Rally does not create temporary users or
+# projects. The admin account may also be listed as the only user.
+openstack:
+  auth_url: "http://<keystone-host>:5000"
+  region_name: "RegionOne"
+  admin:
+    username: "admin"
+    password: "<admin-password>"
+    project_name: "admin"
+    user_domain_name: "Default"
+    project_domain_name: "Default"
+  users:
+    - username: "<user-name>"
+      password: "<user-password>"
+      project_name: "<project-name>"
+      user_domain_name: "Default"
+      project_domain_name: "Default"

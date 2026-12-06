@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+
+# Directory the HTML reports are written to. Override with RALLY_TASK_WEB_ROOT.
+web_root="${RALLY_TASK_WEB_ROOT:-/var/www/html}"
+
+# With no arguments or only --help/-h, print this wrapper's help.
+# Help for a subcommand (e.g. rally-task start --help) goes to Rally unchanged.
+case "${1-}" in
+    ""|--help|-h)
+        cat <<EOF
+Usage: rally-task <command> [args...]
+
+Wrapper around 'rally task'. Passes the command and its arguments to
+'rally task' unchanged and adds the following behavior.
+
+  start, restart
+      Run the task. If the exit code is 0 or 2 and this run created exactly
+      one new task, write that task's HTML report to the web root and point
+      index.html there at it (symbolic link).
+        start:   <web root>/<task file name without extensions>.html
+                 (kolla-single-full.yaml.jinja -> kolla-single-full.html)
+        restart, or start from stdin: <web root>/task-<new task UUID>.html
+      An existing index.html that is not a symbolic link is left unchanged.
+      No report is written with --no-use or --help.
+
+  Other commands (validate, status, abort, report, list, ...)
+      Passed to 'rally task' unchanged.
+
+  A file without a command (*.yaml, *.yml, *.json, *.jinja, *.jinja2, *.j2, -)
+      Refused without running anything; exits with code 2.
+      Extensions are matched case-insensitively.
+
+Environment:
+  RALLY_TASK_WEB_ROOT  Web root for reports (default: /var/www/html; now: ${web_root})
+
+Exit code: the exit code of 'rally task'.
+  (start/restart: 0 success, 2 SLA failure or CLI usage error, other failure)
+  If writing the report fails, the exit code of 'rally task report'.
+
+Examples:
+  rally-task validate kolla-single-full.yaml.jinja
+  rally-task start kolla-single-full.yaml.jinja
+  rally-task status
+
+Rally commands:       rally task --help
+Options of a command: rally-task <command> --help
+EOF
+        exit 0
+        ;;
+esac
+
+# Refuse a YAML/JSON file, a Jinja template (*.jinja, *.jinja2, *.j2) or stdin
+# given without a command. start/restart must always be explicit so that a task
+# never runs unintentionally. Extensions are matched case-insensitively.
+first="${1-}"
+case "${first,,}" in
+    *.yaml|*.yml|*.json|*.jinja|*.jinja2|*.j2|-)
+        echo "rally-task: no command given. To run it, name start or restart explicitly, e.g. 'rally-task start $1'." >&2
+        exit 2
+        ;;
+esac
+
+# Pass everything except start and restart to Rally unchanged.
+case "${1-}" in
+    start|restart) ;;
+    *) exec rally task "$@" ;;
+esac
+
+# Skip the automatic report for help and --no-use runs.
+for arg in "${@:2}"; do
+    case "$arg" in
+        --help|--no-use|--no-use=true)
+            exec rally task "$@"
+            ;;
+        --) break ;;
+    esac
+done
+
+# Find the task file of "start": the positional argument, --task or
+# --filename (rally 5.2.0). Options that take a value are skipped together with
+# their value.
+task_file=""
+if [ "$1" = start ]; then
+    args=("${@:2}")
+    i=0
+    while [ "$i" -lt "${#args[@]}" ]; do
+        arg="${args[$i]}"
+        case "$arg" in
+            --task=*|--filename=*) task_file="${arg#*=}" ;;
+            --task|--filename) i=$((i + 1)); task_file="${args[$i]-}" ;;
+            --env|--deployment|--task-args|--task-args-file|--tag) i=$((i + 1)) ;;
+            --) task_file="${args[$((i + 1))]-}"; break ;;
+            -?*) ;;
+            *) task_file="$arg" ;;
+        esac
+        i=$((i + 1))
+    done
+fi
+
+# Report file name: the task file name without its task extensions
+# (*.jinja, *.jinja2, *.j2, then *.yaml, *.yml, *.json; case-insensitive).
+# Empty for restart and stdin.
+report_name() {
+    local name="${task_file##*/}" ext
+    [ "$name" = "-" ] && name=""
+    while :; do
+        ext="${name##*.}"
+        case "${ext,,}" in
+            jinja|jinja2|j2|yaml|yml|json)
+                [ "$name" = "$ext" ] && break
+                name="${name%.*}"
+                ;;
+            *) break ;;
+        esac
+    done
+    printf '%s' "$name"
+}
+
+# Rally also exits with code 2 on CLI usage errors, so the exit code alone
+# cannot tell them from SLA failures. Compare the task list before and after
+# the run to find the task this run created, and report only that task.
+list_tasks() {
+    rally task list --all-envs --uuids-only 2>/dev/null | sort
+}
+
+before=$(list_tasks)
+
+task_rc=0
+rally task "$@" || task_rc=$?
+
+case "$task_rc" in
+    0|2)
+        new_tasks=$(comm -13 <(printf '%s\n' "$before") <(list_tasks) | sed '/^$/d')
+        if [ "$(printf '%s\n' "$new_tasks" | sed '/^$/d' | wc -l)" -eq 1 ]; then
+            name=$(report_name)
+            report_file="${name:-task-$new_tasks}.html"
+            rally task report --uuid "$new_tasks" --out "$web_root/$report_file" || exit $?
+            index="$web_root/index.html"
+            if [ -e "$index" ] && [ ! -L "$index" ]; then
+                echo "rally-task: $index is not a symbolic link; left unchanged. Report: $web_root/$report_file" >&2
+            else
+                ln -sfn -- "$report_file" "$index" || exit $?
+            fi
+        else
+            echo "rally-task: no single new task found; report not generated." >&2
+        fi
+        ;;
+esac
+
+exit "$task_rc"

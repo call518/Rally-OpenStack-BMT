@@ -1,0 +1,22 @@
+# Sample Rally configuration for this repository.
+#
+# Rally reads its configuration from ~/.rally/rally.conf (or /etc/rally/rally.conf),
+# or from files given with: rally --config-file <path> <command> ...
+# Without any configuration file, Rally uses
+#   sqlite:////tmp/rally.sqlite   ($TMPDIR instead of /tmp if it is set)
+# which a reboot or temp cleanup can delete, together with every registered
+# environment and task result.
+#
+# To use this file:
+#   mkdir -p ~/.rally
+#   cp rally.conf.template ~/.rally/rally.conf
+#   set "connection" below to the absolute path of the rally.sqlite file to use
+#   rally db create        # only for a new, empty database file
+#
+# If the file named in "connection" does not exist or its directory is gone,
+# every rally command fails with "unable to open database file".
+
+[database]
+# SQLite file that holds Rally environments and task results.
+# Four slashes: "sqlite:///" followed by an absolute path.
+connection = sqlite:////path/to/rally.sqlite

@@ -1,0 +1,67 @@
+heat_template_version: 2018-08-31
+
+description: >
+  Private network, subnet and port, a server on that port, and a Cinder
+  volume attached to the server.
+
+parameters:
+  image:
+    type: string
+    description: Image name or ID for the server.
+  flavor:
+    type: string
+    description: Flavor name or ID for the server.
+  volume_size:
+    type: number
+    description: Size of the attached volume in GB.
+    default: 1
+    constraints:
+      - range: {min: 1, max: 1024}
+  cidr:
+    type: string
+    description: CIDR of the private subnet.
+    default: 10.6.0.0/24
+
+resources:
+  private_net:
+    type: OS::Neutron::Net
+
+  private_subnet:
+    type: OS::Neutron::Subnet
+    properties:
+      network: {get_resource: private_net}
+      cidr: {get_param: cidr}
+
+  server_port:
+    type: OS::Neutron::Port
+    properties:
+      network: {get_resource: private_net}
+      fixed_ips:
+        - subnet: {get_resource: private_subnet}
+
+  server:
+    type: OS::Nova::Server
+    properties:
+      image: {get_param: image}
+      flavor: {get_param: flavor}
+      networks:
+        - port: {get_resource: server_port}
+
+  cinder_volume:
+    type: OS::Cinder::Volume
+    properties:
+      size: {get_param: volume_size}
+
+  volume_attachment:
+    type: OS::Cinder::VolumeAttachment
+    properties:
+      instance_uuid: {get_resource: server}
+      volume_id: {get_resource: cinder_volume}
+
+outputs:
+  server_id:
+    description: ID of the server.
+    value: {get_resource: server}
+  volume_id:
+    description: ID of the attached volume.
+    value: {get_resource: cinder_volume}

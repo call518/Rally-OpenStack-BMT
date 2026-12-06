@@ -1,0 +1,75 @@
+heat_template_version: 2018-08-31
+
+description: >
+  Auto scaling group of servers on a private network with a scale-up and a
+  scale-down policy. HeatStacks.create_stack_and_scale POSTs to the policy
+  URL given in an output and waits for the OS::Nova::Server count to change.
+
+parameters:
+  image:
+    type: string
+    description: Image name or ID for the group members.
+  flavor:
+    type: string
+    description: Flavor name or ID for the group members.
+  desired_capacity:
+    type: number
+    description: >
+      Initial number of servers. Use 2 or more when testing the scale-down
+      policy, since min_size is 1.
+    default: 1
+    constraints:
+      - range: {min: 1, max: 3}
+  cidr:
+    type: string
+    description: CIDR of the private subnet.
+    default: 10.7.0.0/24
+
+resources:
+  private_net:
+    type: OS::Neutron::Net
+
+  private_subnet:
+    type: OS::Neutron::Subnet
+    properties:
+      network: {get_resource: private_net}
+      cidr: {get_param: cidr}
+
+  asg:
+    type: OS::Heat::AutoScalingGroup
+    depends_on: private_subnet
+    properties:
+      min_size: 1
+      max_size: 3
+      desired_capacity: {get_param: desired_capacity}
+      resource:
+        type: OS::Nova::Server
+        properties:
+          image: {get_param: image}
+          flavor: {get_param: flavor}
+          networks:
+            - network: {get_resource: private_net}
+
+  scale_up_policy:
+    type: OS::Heat::ScalingPolicy
+    properties:
+      adjustment_type: change_in_capacity
+      auto_scaling_group_id: {get_resource: asg}
+      scaling_adjustment: 1
+      cooldown: 0
+
+  scale_down_policy:
+    type: OS::Heat::ScalingPolicy
+    properties:
+      adjustment_type: change_in_capacity
+      auto_scaling_group_id: {get_resource: asg}
+      scaling_adjustment: -1
+      cooldown: 0
+
+outputs:
+  scale_up_url:
+    description: Signed URL that scales the group up by one server.
+    value: {get_attr: [scale_up_policy, alarm_url]}
+  scale_down_url:
+    description: Signed URL that scales the group down by one server.
+    value: {get_attr: [scale_down_policy, alarm_url]}

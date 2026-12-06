@@ -1,0 +1,32 @@
+heat_template_version: 2018-08-31
+
+description: >
+  Update target for random-strings.yaml: keeps test_string_one, replaces
+  test_string_two (length change) and adds test_string_three.
+
+resources:
+  test_string_one:
+    type: OS::Heat::RandomString
+    properties:
+      length: 20
+
+  test_string_two:
+    type: OS::Heat::RandomString
+    properties:
+      length: 30
+
+  test_string_three:
+    type: OS::Heat::RandomString
+    properties:
+      length: 20
+
+outputs:
+  string_one:
+    description: Value of test_string_one.
+    value: {get_attr: [test_string_one, value]}
+  string_two:
+    description: Value of test_string_two.
+    value: {get_attr: [test_string_two, value]}
+  string_three:
+    description: Value of test_string_three.
+    value: {get_attr: [test_string_three, value]}
