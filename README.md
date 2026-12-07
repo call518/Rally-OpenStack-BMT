@@ -11,9 +11,8 @@ and run against a Kolla-Ansible cloud (environment `OpenStack-Kolla-Single`).
 | `kolla-single-full.yaml.jinja.template` | The task (Rally task format v2, Jinja2 template); copy it to `kolla-single-full.yaml.jinja` |
 | `templates/heat/` | Heat templates used by the Heat workloads |
 | `plugins/` | Custom Rally scenarios for the read-only API load (`ReadOnlyAPI.*`) |
-| `scripts/rally-task` | Optional convenience wrapper (see [rally-task](#rally-task-optional)) |
-| `scripts/rally-cleanup` | Finds and deletes resources left behind by Rally runs (see [Cleanup](#cleanup)) |
-| `scripts/gen-workload-table` | Generates the [workload appendix](#appendix-workloads) from the task |
+| `bin/rally-task` | Wrapper around `rally task` (reports) and the cleanup of leftovers (see [rally-task](#rally-task), [Cleanup](#cleanup)) |
+| `bin/gen-workload-table` | Generates the [workload appendix](#appendix-workloads) from the task |
 | `ToDo.md`, `ToDo.ko.md` | Open issues of the task |
 | `env.yaml.template` | Sample Rally environment spec |
 | `rally.conf.template` | Sample Rally configuration (database location) |
@@ -76,10 +75,10 @@ paths are relative to the current directory.
 rally --plugin-paths plugins task validate kolla-single-full.yaml.jinja
 rally --plugin-paths plugins task start kolla-single-full.yaml.jinja
 rally task report --out kolla-single-full.html    # report of the last task
-scripts/rally-cleanup                             # check for leftovers
+./bin/rally-task cleanup                          # check for leftovers
 ```
 
-`scripts/rally-cleanup` lists resources the run left behind; see
+`./bin/rally-task cleanup` lists resources the run left behind; see
 [Cleanup](#cleanup) before deleting them with `--delete`.
 
 `--plugin-paths plugins` loads the custom scenarios in `plugins/` (the
@@ -92,10 +91,13 @@ to run without the plugins, pass `--task-args '{"enable_api_read": false}'`.
 one, run `rally task report <task-uuid> --out <file>` (`rally task list`
 shows the UUIDs).
 
-### rally-task (optional)
+### rally-task
 
-`scripts/rally-task` is a local convenience wrapper, not part of Rally. It
-passes its arguments (except its own `--index`) to `rally task` and adds this repository's `plugins/` to
+`bin/rally-task` (Python) is this repository's wrapper around
+`rally task`, not part of Rally. Running the task through it is optional;
+its `cleanup` and `cleanup-force` commands are the way to remove leftovers
+(see [Cleanup](#cleanup)). It passes its arguments (except its own options)
+to `rally task` and adds this repository's `plugins/` to
 `RALLY_PLUGIN_PATHS`, so `--plugin-paths` is not needed. After
 `start`/`restart` it writes the report to a web root (default
 `/var/www/html`, override with `RALLY_TASK_WEB_ROOT`) in two formats with the
@@ -110,14 +112,23 @@ same name, `<task file name without extensions>-<start time>.html` and
 - `--index` (the wrapper's own option, not passed to Rally) also links
   `index.html` in the web root to the HTML file. Without it, `index.html` is
   not created or changed.
+- `--cleanup` / `--cleanup-force` (the wrapper's own options) run
+  `cleanup --delete` / `cleanup-force --delete` at the very end, after
+  the report, whatever the outcome of the task, with the run's `--env` if
+  given. They delete leftovers of every run, not only this one (see
+  [Cleanup](#cleanup)); do not use them while another task runs against the
+  same cloud. If the task and report succeed but the cleanup fails or leaves
+  resources, the exit code is 1.
 - A task file given without a command is refused.
 
-Use it or not as you prefer; `rally-task --help` describes it.
+Run it from the repository root with the venv activated, like `rally`;
+`./bin/rally-task --help` describes it.
 
 ```bash
-sudo ln -s "$PWD/scripts/rally-task" /usr/local/bin/rally-task
-rally-task start kolla-single-full.yaml.jinja            # → /var/www/html/kolla-single-full-2026-12-06T15-54-48UTC.{html,json}
-rally-task start --index kolla-single-full.yaml.jinja    # same, and index.html → the HTML file
+./bin/rally-task start kolla-single-full.yaml.jinja                # → /var/www/html/kolla-single-full-2026-12-06T15-54-48UTC.{html,json}
+./bin/rally-task start --index kolla-single-full.yaml.jinja        # same, and index.html → the HTML file
+./bin/rally-task start --cleanup kolla-single-full.yaml.jinja      # same, then cleanup --delete
+./bin/rally-task start --cleanup-force kolla-single-full.yaml.jinja  # same, then cleanup-force --delete
 ```
 
 ### Task arguments
@@ -288,33 +299,27 @@ Rally deletes the resources it created (names starting with `s_rally_` or
 task, so check for leftovers after each run. `rally env cleanup` does not
 help: for OpenStack it deletes nothing in rally-openstack 4.1.0.
 
-`scripts/rally-cleanup` (venv activated) runs rally-openstack's own cleanup
-over every deployed service. It lists only, unless `--delete` is given. A
-resource is selected when both hold:
+`./bin/rally-task cleanup` (venv activated) runs rally-openstack's own
+cleanup over every deployed service. It lists only, unless `--delete` is
+given. A resource is selected when both hold:
 
 - Its name has Rally's format (`s_rally_<8>_<8>`, `c_rally_<8>_<8>`).
 - The first 8 characters (from the UUID of the workload that created it)
   match a run recorded in the Rally database. Each resource is printed with
   that task and workload.
 
-`--any-run` skips the database check, for leftovers of runs the database
+`cleanup-force` skips the database check, for leftovers of runs the database
 does not have (another or lost database, deleted tasks). It also selects any
-resource named in Rally's format by hand, so check the list before adding
+resource named in Rally's format by hand, so check its list before adding
 `--delete`. Unnamed resources (e.g. Keystone EC2 credentials), which Rally's
 cleanup would delete, are always skipped.
 
 ```bash
-scripts/rally-cleanup                    # list leftovers (current env)
-scripts/rally-cleanup --delete           # delete them; run again to confirm
-scripts/rally-cleanup --any-run          # list, without the database check
-scripts/rally-cleanup --env <name>       # another environment
-```
-
-To run it as `rally-cleanup` from any directory (optional, like
-`rally-task`; the venv must still be activated):
-
-```bash
-sudo ln -s "$PWD/scripts/rally-cleanup" /usr/local/bin/rally-cleanup
+./bin/rally-task cleanup                   # list leftovers (current env)
+./bin/rally-task cleanup --delete          # delete them; run again to confirm
+./bin/rally-task cleanup-force             # list, without the database check
+./bin/rally-task cleanup-force --delete    # delete, without the database check
+./bin/rally-task cleanup --env <name>      # another environment
 ```
 
 Do not use `--delete` while a Rally task runs against the same cloud: the
@@ -355,14 +360,14 @@ report's Task overview: Category is the report's left menu, `-2` marks the
 second workload of the same scenario. Load is iterations × concurrency.
 `[F]` checks that a feature works; `[P]` measures duration. Workloads behind
 a switch that is off by default (`enable_nova_aggregate_hosts`) are not
-listed. The table is generated by `scripts/gen-workload-table`; do not edit it
+listed. The table is generated by `bin/gen-workload-table`; do not edit it
 by hand.
 
 After changing the task, update it (venv activated):
 
 ```bash
-scripts/gen-workload-table --check   # compare only; exit 1 if outdated
-scripts/gen-workload-table           # rewrite the table in both READMEs
+./bin/gen-workload-table --check   # compare only; exit 1 if outdated
+./bin/gen-workload-table           # rewrite the table in both READMEs
 ```
 
 - If it reports a missing or unused objective, edit `OBJECTIVES` in the

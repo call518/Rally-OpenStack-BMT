@@ -62,8 +62,8 @@
 
   Cleanup: Rally cleanup failures are only logged as warnings; they do not
   fail the task or the SLA. Check for leftovers after every run with
-  scripts/rally-cleanup (lists them; --delete removes them). Known causes are
-  in ToDo.md.
+  ./bin/rally-task cleanup (lists them; --delete removes them). Known
+  causes are in ToDo.md.
 
   This file is kolla-single-full.yaml.jinja.template, the tracked task.
   Copy it to kolla-single-full.yaml.jinja (git-ignored) and run the copy;

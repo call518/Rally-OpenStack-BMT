@@ -11,9 +11,8 @@
 | `kolla-single-full.yaml.jinja.template` | Task (Rally task format v2, Jinja2 template). `kolla-single-full.yaml.jinja`로 복사해서 사용 |
 | `templates/heat/` | Heat workload가 사용하는 Heat template |
 | `plugins/` | 읽기 전용 API 부하용 custom Rally scenario (`ReadOnlyAPI.*`) |
-| `scripts/rally-task` | 선택 사항인 편의용 wrapper ([rally-task](#rally-task-선택-사항) 참고) |
-| `scripts/rally-cleanup` | Rally 실행이 남긴 리소스를 찾아 삭제 ([Cleanup](#cleanup) 참고) |
-| `scripts/gen-workload-table` | Task에서 [workload 부록](#부록-workload-목록)을 생성 |
+| `bin/rally-task` | `rally task` wrapper(report)이자 잔여 리소스 cleanup 도구 ([rally-task](#rally-task), [Cleanup](#cleanup) 참고) |
+| `bin/gen-workload-table` | Task에서 [workload 부록](#부록-workload-목록)을 생성 |
 | `ToDo.md`, `ToDo.ko.md` | Task의 미해결 항목 |
 | `env.yaml.template` | Rally environment spec 샘플 |
 | `rally.conf.template` | Rally 설정 샘플 (database 위치) |
@@ -75,11 +74,11 @@ venv를 활성화한 상태로 저장소 루트에서 실행합니다. Heat temp
 rally --plugin-paths plugins task validate kolla-single-full.yaml.jinja
 rally --plugin-paths plugins task start kolla-single-full.yaml.jinja
 rally task report --out kolla-single-full.html    # 마지막 task의 report
-scripts/rally-cleanup                             # 남은 리소스 확인
+./bin/rally-task cleanup                          # 남은 리소스 확인
 ```
 
-`scripts/rally-cleanup`은 실행 후 남은 리소스를 보여줍니다. `--delete`로 지우기
-전에 [Cleanup](#cleanup)을 참고하십시오.
+`./bin/rally-task cleanup`은 실행 후 남은 리소스를 보여줍니다. `--delete`로
+지우기 전에 [Cleanup](#cleanup)을 참고하십시오.
 
 `--plugin-paths plugins`는 `plugins/`의 custom scenario를 불러옵니다(환경 변수
 `RALLY_PLUGIN_PATHS=plugins`도 같음). 이 옵션이 없으면 검증이 "There is no
@@ -91,11 +90,13 @@ Scenario plugin `ReadOnlyAPI.keystone`" 오류로 실패합니다. Plugin 없이
 task는 `rally task report <task-uuid> --out <file>`로 지정합니다(UUID는
 `rally task list`로 확인).
 
-### rally-task (선택 사항)
+### rally-task
 
-`scripts/rally-task`는 Rally에 포함되지 않은 로컬 편의용 wrapper입니다. 인자를
-(자체 옵션 `--index` 제외) `rally task`에 그대로 전달하고, 이 저장소의 `plugins/`를 `RALLY_PLUGIN_PATHS`에
-추가하므로 `--plugin-paths`가 필요 없습니다. `start`/`restart` 후에는 report를
+`bin/rally-task`(Python)는 Rally에 포함되지 않은, 이 저장소의 `rally task`
+wrapper입니다. Task를 이것으로 실행하는 것은 선택 사항이며, 잔여 리소스는 이것의
+`cleanup`, `cleanup-force` 명령으로 지웁니다([Cleanup](#cleanup) 참고). 인자를
+(자체 옵션 제외) `rally task`에 그대로 전달하고, 이 저장소의 `plugins/`를
+`RALLY_PLUGIN_PATHS`에 추가하므로 `--plugin-paths`가 필요 없습니다. `start`/`restart` 후에는 report를
 web root(기본값 `/var/www/html`, `RALLY_TASK_WEB_ROOT`로 변경 가능)에 같은 이름의
 두 형식, `<확장자를 제외한 task 파일명>-<시작 시각>.html`과 `.json`으로 기록합니다.
 
@@ -107,14 +108,22 @@ web root(기본값 `/var/www/html`, `RALLY_TASK_WEB_ROOT`로 변경 가능)에 �
 - `--index`(wrapper 자체 옵션이며 Rally에는 전달되지 않음)를 주면 web root의
   `index.html`도 HTML 파일로 링크합니다. 주지 않으면 `index.html`은 만들거나
   바꾸지 않습니다.
+- `--cleanup` / `--cleanup-force`(wrapper 자체 옵션)를 주면 task 결과와 관계없이
+  report 다음, 맨 마지막에 `cleanup --delete` / `cleanup-force --delete`를
+  실행합니다. 실행에 `--env`를 주었다면 같은 값을 넘깁니다. 이번 실행뿐 아니라
+  모든 실행의 잔여 리소스를 지우므로([Cleanup](#cleanup) 참고), 같은 클라우드에서
+  다른 task가 실행 중일 때는 쓰지 마십시오. Task와 report는 성공했지만 cleanup이
+  실패하거나 리소스가 남으면 종료 코드는 1입니다.
 - 명령 없이 task 파일만 주면 거부합니다.
 
-필요할 때만 사용하면 되며, 자세한 내용은 `rally-task --help`로 확인합니다.
+`rally`와 마찬가지로 venv를 활성화한 상태로 저장소 루트에서 실행하며, 자세한
+내용은 `./bin/rally-task --help`로 확인합니다.
 
 ```bash
-sudo ln -s "$PWD/scripts/rally-task" /usr/local/bin/rally-task
-rally-task start kolla-single-full.yaml.jinja            # → /var/www/html/kolla-single-full-2026-12-06T15-54-48UTC.{html,json}
-rally-task start --index kolla-single-full.yaml.jinja    # 같음, 그리고 index.html → HTML 파일
+./bin/rally-task start kolla-single-full.yaml.jinja                # → /var/www/html/kolla-single-full-2026-12-06T15-54-48UTC.{html,json}
+./bin/rally-task start --index kolla-single-full.yaml.jinja        # 같음, 그리고 index.html → HTML 파일
+./bin/rally-task start --cleanup kolla-single-full.yaml.jinja      # 같음, 그 뒤 cleanup --delete
+./bin/rally-task start --cleanup-force kolla-single-full.yaml.jinja  # 같음, 그 뒤 cleanup-force --delete
 ```
 
 ### Task 인자
@@ -281,7 +290,7 @@ Cleanup 실패는 경고 로그로만 남고 task를 실패시키지 않으므�
 리소스를 확인하십시오. `rally env cleanup`은 도움이 되지 않습니다.
 rally-openstack 4.1.0에서 OpenStack 리소스를 하나도 지우지 않습니다.
 
-`scripts/rally-cleanup`(venv 활성화 상태)은 배포된 모든 서비스에 대해
+`./bin/rally-task cleanup`(venv 활성화 상태)은 배포된 모든 서비스에 대해
 rally-openstack 자체의 cleanup을 실행합니다. `--delete`를 주지 않으면 목록만
 출력합니다. 다음 두 조건을 모두 만족하는 리소스를 고릅니다.
 
@@ -289,24 +298,18 @@ rally-openstack 자체의 cleanup을 실행합니다. `--delete`를 주지 않�
 - 앞쪽 8자(리소스를 만든 workload UUID에서 옴)가 Rally database에 기록된
   실행과 일치함. 리소스마다 해당 task와 workload를 함께 출력합니다.
 
-`--any-run`은 database 대조를 건너뛰어, database에 기록이 없는 실행(다른
+`cleanup-force`는 database 대조를 건너뛰어, database에 기록이 없는 실행(다른
 database나 유실된 database, 삭제한 task)의 잔여 리소스도 고릅니다. 사람이 Rally
 형식으로 이름 지은 리소스도 고르므로 `--delete`를 붙이기 전에 목록을
 확인하십시오. Rally cleanup이라면 지웠을 이름 없는 리소스(예: Keystone EC2
 credential)는 항상 건너뜁니다.
 
 ```bash
-scripts/rally-cleanup                    # 남은 리소스 목록 (현재 env)
-scripts/rally-cleanup --delete           # 삭제; 다시 실행해 확인
-scripts/rally-cleanup --any-run          # database 대조 없이 목록
-scripts/rally-cleanup --env <name>       # 다른 environment
-```
-
-어느 디렉터리에서나 `rally-cleanup`으로 실행하려면(선택 사항, `rally-task`와
-같은 방식이며 venv는 여전히 활성화해야 함):
-
-```bash
-sudo ln -s "$PWD/scripts/rally-cleanup" /usr/local/bin/rally-cleanup
+./bin/rally-task cleanup                   # 남은 리소스 목록 (현재 env)
+./bin/rally-task cleanup --delete          # 삭제; 다시 실행해 확인
+./bin/rally-task cleanup-force             # database 대조 없이 목록
+./bin/rally-task cleanup-force --delete    # database 대조 없이 삭제
+./bin/rally-task cleanup --env <name>      # 다른 environment
 ```
 
 같은 클라우드에서 Rally task가 실행 중일 때는 `--delete`를 쓰지 마십시오. 그
@@ -347,13 +350,13 @@ pre-commit run --all-files  # 선택: 첫 실행 시 hook을 내려받아 빌드
 번째 workload입니다. 부하는 반복 횟수 × 동시 실행 수입니다. `[F]`는 기능 동작을
 확인하고, `[P]`는 소요 시간을 측정합니다. 기본값이 꺼진 스위치
 (`enable_nova_aggregate_hosts`)의 workload는 포함하지 않습니다. 표는
-`scripts/gen-workload-table`이 생성하므로 직접 수정하지 마십시오.
+`bin/gen-workload-table`이 생성하므로 직접 수정하지 마십시오.
 
 Task를 바꾼 뒤에는 다음과 같이 갱신합니다(venv 활성화 상태):
 
 ```bash
-scripts/gen-workload-table --check   # 비교만 함; 다르면 종료 코드 1
-scripts/gen-workload-table           # 두 README의 표를 다시 씀
+./bin/gen-workload-table --check   # 비교만 함; 다르면 종료 코드 1
+./bin/gen-workload-table           # 두 README의 표를 다시 씀
 ```
 
 - 목표 문구가 없거나(missing) 남는다고(unused) 나오면, 스크립트의

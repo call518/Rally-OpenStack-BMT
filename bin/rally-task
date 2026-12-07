@@ -1,0 +1,560 @@
+#!/usr/bin/env python3
+"""Wrapper around "rally task" that writes reports and removes leftovers.
+
+Run "rally-task --help" for the full description. Run it with the venv
+activated: it runs the "rally" command and, for the cleanup only, imports
+rally and rally_openstack.
+"""
+
+import datetime
+import os
+import signal
+import subprocess
+import sys
+import traceback
+from typing import List, Optional
+
+# Directory the reports are written to. Override with RALLY_TASK_WEB_ROOT.
+WEB_ROOT = os.environ.get("RALLY_TASK_WEB_ROOT") or "/var/www/html"
+
+# Custom Rally plugins of this repository (<repository>/plugins), added to
+# RALLY_PLUGIN_PATHS for every rally command. The script path is resolved
+# first, so this also works through a symbolic link to the script.
+PLUGIN_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "plugins")
+
+# Files given without a command are refused (matched case-insensitively).
+TASK_FILE_SUFFIXES = (".yaml", ".yml", ".json", ".jinja", ".jinja2", ".j2")
+
+# Rally options of start/restart that take a value; the value is skipped
+# when looking for this wrapper's own options.
+VALUE_OPTIONS = ("--deployment", "--task", "--filename", "--task-args",
+                 "--task-args-file", "--tag", "--scenario")
+
+HELP = """\
+Usage: rally-task <command> [--index] [--cleanup | --cleanup-force] [args...]
+       rally-task cleanup | cleanup-force [--delete] [--env ENV]
+
+Wrapper around 'rally task'. Passes the command and its arguments to
+'rally task' unchanged, except its own options below, and adds the
+following behavior. Run it with the venv activated, like 'rally'.
+
+  start, restart
+      Run the task. If the exit code is 0 or 2 and this run created exactly
+      one new task, write that task's report to the web root in two formats,
+      HTML and JSON, with the same name. The name ends with the time the run
+      started, in UTC (YYYY-mm-ddTHH-MM-SSUTC), so earlier reports are kept.
+      The JSON file rebuilds the HTML report even without the Rally
+      database: rally task report <file>.json --out <file>.html
+        start:   <web root>/<task file name without extensions>-<time>.{{html,json}}
+                 (kolla-single-full.yaml.jinja ->
+                  kolla-single-full-2026-12-06T15-54-48UTC.html and .json)
+        restart, or start from stdin:
+                 <web root>/task-<new task UUID>-<time>.{{html,json}}
+      No report is written with --no-use or --help.
+      This wrapper's options (not passed to Rally):
+      --index
+          Also point <web root>/index.html at the HTML report (symbolic
+          link). Without it, index.html is not created or changed. An
+          existing index.html that is not a symbolic link is left unchanged.
+      --cleanup
+          At the very end, after the report, run 'cleanup --delete' with the
+          run's --env, if given. Runs whatever the outcome of the task, also
+          with --no-use (not with --help).
+      --cleanup-force
+          The same with 'cleanup-force --delete'. If both are given,
+          --cleanup-force applies.
+
+  cleanup [--delete] [--env ENV]
+      This wrapper's own command ('rally task' has none of that name).
+      List, and with --delete remove, the resources that Rally runs left
+      behind. Rally deletes what a
+      task created, but a failed cleanup is only logged as a warning (e.g. a
+      load balancer still in PENDING_UPDATE), and an interrupted run skips
+      cleanup. 'rally env cleanup' does not help: in rally-openstack 4.1.0
+      it is a stub that deletes nothing.
+      It reuses rally-openstack's own task cleanup (resource managers,
+      deletion order, retries and waits) over all deployed services, but
+      skips resources without a name (e.g. Keystone EC2 credentials), which
+      Rally's cleanup would delete unconditionally. A resource is selected
+      only if
+        - its name matches Rally's random name format (e.g.
+          "s_rally_1a2b3c4d_XyZ12345", "c_rally_..."), and
+        - the middle part of the name (the first 8 characters of the UUID of
+          the workload or verification that created it) belongs to a run
+          recorded in the Rally database.
+      This covers every run in the database, not only the last one.
+      Each resource is printed with the task and workload that created it.
+      Resources are searched in the projects of the environment's users and,
+      for admin-only resources (projects, users, flavors, ...), as admin.
+      --delete  Delete the resources found (default: list only).
+      --env     Rally environment name or UUID (default: RALLY_ENV, or the
+                one set by 'rally env use').
+
+  cleanup-force [--delete] [--env ENV]
+      The same without the database check: also selects leftovers of runs
+      the database does not have (other or lost databases, deleted tasks)
+      and any resource named in Rally's format by hand. Check its list
+      before adding --delete.
+
+  Do not delete (cleanup or cleanup-force with --delete, --cleanup,
+  --cleanup-force) while
+  a Rally task runs against the same cloud: they would delete the resources
+  that task is using.
+
+  Other commands (validate, status, abort, report, list, ...)
+      Passed to 'rally task' unchanged.
+
+  Every command loads this repository's custom Rally plugins: their
+  directory is appended to RALLY_PLUGIN_PATHS.
+
+  A file without a command (*.yaml, *.yml, *.json, *.jinja, *.jinja2, *.j2, -)
+      Refused without running anything; exits with code 2.
+      Extensions are matched case-insensitively.
+
+Environment:
+  RALLY_TASK_WEB_ROOT  Web root for reports (default: /var/www/html; now: {web_root})
+  RALLY_PLUGIN_PATHS   Rally plugin locations, comma-separated; this
+                       repository's plugins are appended
+                       (now: {plugin_paths})
+
+Exit code: the exit code of 'rally task'.
+  (start/restart: 0 success, 2 SLA failure or CLI usage error, other failure)
+  If writing the report fails, the exit code of 'rally task report'.
+  With --cleanup or --cleanup-force: if that code is 0 and the cleanup
+  fails or leaves resources, 1.
+  cleanup, cleanup-force: 0 nothing left; 1 resources found (without
+  --delete), not deleted, or a list/delete error was logged; 2 usage error.
+
+Examples:
+  rally-task validate kolla-single-full.yaml.jinja
+  rally-task start kolla-single-full.yaml.jinja
+  rally-task start --index kolla-single-full.yaml.jinja          # also index.html
+  rally-task start --cleanup kolla-single-full.yaml.jinja        # then cleanup --delete
+  rally-task start --cleanup-force kolla-single-full.yaml.jinja  # then cleanup-force --delete
+  rally-task cleanup                   # list leftovers
+  rally-task cleanup --delete          # delete them
+  rally-task cleanup-force             # list, without the database check
+  rally-task cleanup-force --delete    # delete, without the database check
+  rally-task status
+
+Rally commands:       rally task --help
+Options of a command: rally-task <command> --help
+"""
+
+
+def log(message: str) -> None:
+    print(f"rally-task: {message}", file=sys.stderr)
+
+
+def exec_rally(args: List[str]) -> int:
+    """Replace this process with "rally task <args>"."""
+    try:
+        os.execvp("rally", ["rally", "task", *args])
+    except OSError as e:
+        log(f"cannot run rally: {e}")
+        return 127
+
+
+def run(command: List[str]) -> int:
+    """Run a command and return its exit code (128 + signal if killed).
+
+    Ctrl-C reaches the command, which handles it (rally aborts the task);
+    this process waits for it instead of stopping, so that the report and
+    the cleanup still run.
+    """
+    previous = signal.signal(signal.SIGINT, lambda signum, frame: None)
+    try:
+        rc = subprocess.call(command)
+    except OSError as e:
+        log(f"cannot run {command[0]}: {e}")
+        return 127
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    return 128 - rc if rc < 0 else rc
+
+
+def list_tasks() -> set:
+    """UUIDs of all tasks in the Rally database (empty if listing fails;
+    then no new task is found and no report is written)."""
+    try:
+        result = subprocess.run(
+            ["rally", "task", "list", "--all-envs", "--uuids-only"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            universal_newlines=True)
+    except OSError:
+        return set()
+    return {line for line in result.stdout.splitlines() if line}
+
+
+def task_file_of(args: List[str]) -> str:
+    """Task file of "start": the positional argument, --task or --filename
+    (rally 5.2.0). Options that take a value are skipped with their value."""
+    task_file = ""
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg.startswith(("--task=", "--filename=")):
+            task_file = arg.split("=", 1)[1]
+        elif arg in ("--task", "--filename"):
+            i += 1
+            task_file = args[i] if i < len(args) else ""
+        elif arg in ("--env", "--deployment", "--task-args",
+                     "--task-args-file", "--tag"):
+            i += 1
+        elif arg == "--":
+            task_file = args[i + 1] if i + 1 < len(args) else ""
+            break
+        elif len(arg) > 1 and arg.startswith("-"):
+            pass
+        else:
+            task_file = arg
+        i += 1
+    return task_file
+
+
+def report_name(task_file: str) -> str:
+    """Task file name without its task extensions (*.jinja, *.jinja2, *.j2,
+    then *.yaml, *.yml, *.json; case-insensitive). Empty for restart and
+    stdin."""
+    name = os.path.basename(task_file)
+    if name == "-":
+        return ""
+    while "." in name:
+        stem, ext = name.rsplit(".", 1)
+        if ext.lower() not in ("jinja", "jinja2", "j2", "yaml", "yml", "json"):
+            break
+        name = stem
+    return name
+
+
+def cleanup(env: Optional[str], delete: bool, any_run: bool) -> int:
+    """Find, and with delete remove, resources left behind by Rally runs.
+
+    Returns 0 if nothing is left, 1 if resources were found (list), not
+    deleted, or a list/delete error was logged, 2 if there is no environment.
+    """
+    import logging
+
+    import rally.plugins
+    from rally import api
+    from rally.cli import envutils
+    from rally.common import utils as rutils
+    from rally.common.plugin import discover
+    from rally.common.plugin import plugin
+    from rally.env import env_mgr
+
+    # rally_openstack.task.cleanup reads Rally options at import time, so
+    # the plugins (which register them) must be loaded first.
+    rally.plugins.load()
+
+    from rally_openstack.common import credential
+    from rally_openstack.task.cleanup import base
+    from rally_openstack.task.cleanup import manager
+
+    class ErrorCounter(logging.Handler):
+        """Counts warning and error log records."""
+
+        def __init__(self):
+            super().__init__(logging.WARNING)
+            self.count = 0
+
+        def emit(self, record):
+            self.count += 1
+
+    class Finder(manager.SeekAndDestroy):
+        """SeekAndDestroy that prints matches and deletes only when asked."""
+
+        def __init__(self, *args, results, runs, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.results = results
+            self.runs = runs
+
+        def _origin(self, name):
+            """The recorded run that created the resource, or None."""
+            for cls in self.resource_classes:
+                fmt = cls._get_resource_name_format()
+                prefix = fmt[:fmt.index("X")]
+                if name.startswith(prefix):
+                    origin = self.runs.get(name[len(prefix):len(prefix) + 8])
+                    if origin:
+                        return origin
+            return None
+
+        def _consumer(self, cache, args):
+            admin, user, raw_resource = args
+            res = self.manager_cls(
+                resource=raw_resource,
+                admin=self._get_cached_client(admin),
+                user=self._get_cached_client(user),
+                tenant_uuid=user and user["tenant_id"])
+            name = res.name()
+            if isinstance(name, base.NoName) or not rutils.name_matches_object(
+                    name, *self.resource_classes, task_id=self.task_id,
+                    exact=False):
+                return
+            origin = self._origin(name)
+            if origin is None and not any_run:
+                return
+            label = (f"{res._service}.{res._resource} {res.id()} {name} "
+                     f"[{origin or 'not in Rally DB'}]")
+            if not delete:
+                self.results.append(("found", label))
+                return
+            # Logs a warning and returns on failure or timeout.
+            self._delete_single_resource(res)
+            try:
+                deleted = res.is_deleted()
+            except Exception as e:
+                deleted = False
+                label += f" (check failed: {e})"
+            self.results.append(("deleted" if deleted else "NOT deleted",
+                                 label))
+
+    env = env or envutils.get_global(envutils.ENV_ENV)
+    if not env:
+        log("cleanup: no environment: pass --env or run 'rally env use'")
+        return 2
+
+    rapi = api.API()  # reads the Rally configuration (database location)
+    # neutronclient logs a deprecation warning for every client it creates
+    # (used by rally-openstack 4.1.0); hide it here only.
+    logging.getLogger("neutronclient.v2_0.client").setLevel(logging.ERROR)
+    data = env_mgr.EnvManager.get(env).data["platforms"]["openstack"][
+        "platform_data"]
+    api_info = data.get("api_info", {})
+
+    def cred(spec):
+        return credential.OpenStackCredential(**spec, api_info=api_info)
+
+    admin = {"credential": cred(data["admin"])}
+    users = []
+    for spec in data.get("users") or []:
+        c = cred(spec)
+        auth = c.clients().keystone.auth_ref
+        users.append({"id": auth.user_id, "tenant_id": auth.project_id,
+                      "credential": c})
+
+    # Same name matching as Rally's task cleanup: every plugin class that
+    # generates random names.
+    name_classes = [cls for cls in discover.itersubclasses(plugin.Plugin)
+                    if issubclass(cls, rutils.RandomNameGeneratorMixin)]
+    # Only services in the cloud's catalog. Base classes without a service
+    # name are skipped (Rally's task cleanup never selects them either).
+    deployed = set(admin["credential"].clients().services().values())
+    deployed.add("keystone")
+    names = {cls._service for cls in discover.itersubclasses(
+             base.ResourceManager) if cls._service in deployed}
+
+    # rally_openstack logs list and delete failures instead of raising them;
+    # count them so that they are reported and set the exit code.
+    errors = ErrorCounter()
+    logging.getLogger("rally_openstack.task.cleanup").addHandler(errors)
+
+    # Runs recorded in the Rally database, by the first 8 characters of the
+    # UUID that Rally puts in resource names (workload or verification).
+    runs = {}
+    for task in rapi.task.list():
+        detail = rapi.task.get(task["uuid"], detailed=True)
+        for subtask in detail["subtasks"]:
+            for wl in subtask["workloads"]:
+                runs[wl["uuid"][:8]] = (f"task {task['uuid'][:8]} "
+                                        f"{wl['name']}")
+    for ver in rapi.verification.list():
+        runs[ver["uuid"][:8]] = f"verification {ver['uuid'][:8]}"
+
+    results = []
+    for mgr in manager.find_resource_managers(names):
+        Finder(mgr, admin, users, resource_classes=name_classes,
+               results=results, runs=runs).exterminate()
+
+    for status, label in results:
+        print(f"{status:12} {label}")
+    left = [r for r in results if r[0] != "deleted"]
+    if delete:
+        print(f"{len(results)} found, {len(results) - len(left)} deleted, "
+              f"{len(left)} left")
+    else:
+        print(f"{len(results)} found (list only; add --delete to delete)")
+    if errors.count:
+        print(f"{errors.count} errors or warnings while listing or deleting "
+              "(see the log above); the list may be incomplete")
+    return 1 if left or errors.count else 0
+
+
+def cleanup_command(command: str, args: List[str]) -> int:
+    """The wrapper's own cleanup and cleanup-force commands."""
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog=f"rally-task {command}",
+        description="List, and with --delete remove, resources left behind "
+                    "by Rally runs (names like s_rally_*, c_rally_*)"
+                    + (" recorded in the Rally database." if command == "cleanup"
+                       else ", without checking the Rally database.")
+                    + " Lists only by default. Do not use --delete while a "
+                      "Rally task runs against the same cloud.")
+    parser.add_argument("--delete", action="store_true",
+                        help="delete the resources found (default: list only)")
+    parser.add_argument(
+        "--env",
+        help="Rally environment name or UUID (default: RALLY_ENV, or the "
+             "one set by 'rally env use')")
+    options = parser.parse_args(args)
+    return cleanup(options.env, delete=options.delete,
+                   any_run=command == "cleanup-force")
+
+
+def start(argv: List[str]) -> int:
+    """start and restart: run the task, write the reports, clean up."""
+    # Take this wrapper's options out of the arguments; Rally does not know
+    # them. Values of Rally options (e.g. "--tag --index") and arguments
+    # after "--" are kept as they are. The --env value is remembered so that
+    # the cleanup uses the same environment as the run.
+    make_index = False
+    cleanup_mode = None  # None, "cleanup" or "cleanup-force"
+    env = None
+    args = [argv[0]]
+    skip_value = env_value = after_dashdash = False
+    for arg in argv[1:]:
+        if after_dashdash or skip_value:
+            if env_value:
+                env = arg
+            args.append(arg)
+            skip_value = env_value = False
+            continue
+        if arg == "--index":
+            make_index = True
+        elif arg == "--cleanup":
+            cleanup_mode = cleanup_mode or "cleanup"
+        elif arg == "--cleanup-force":
+            cleanup_mode = "cleanup-force"
+        else:
+            args.append(arg)
+            if arg == "--":
+                after_dashdash = True
+            elif arg == "--env":
+                skip_value = env_value = True
+            elif arg.startswith("--env="):
+                env = arg.split("=", 1)[1]
+            elif arg in VALUE_OPTIONS:
+                skip_value = True
+
+    def finish(rc: int) -> int:
+        """Run the requested cleanup and return the exit code: rc, unless
+        it is 0 and the cleanup fails."""
+        if cleanup_mode is None:
+            return rc
+        log(f"running {cleanup_mode}" + (f" --env {env}" if env else ""))
+        try:
+            cleanup_rc = cleanup(env, delete=True,
+                                 any_run=cleanup_mode == "cleanup-force")
+        except Exception:
+            traceback.print_exc()
+            cleanup_rc = 1
+        if cleanup_rc:
+            log(f"{cleanup_mode} exited with {cleanup_rc}; resources may be "
+                "left (run 'rally-task cleanup' to check).")
+            if rc == 0:
+                rc = cleanup_rc
+        return rc
+
+    # Skip the automatic report for help and --no-use runs. A --no-use run
+    # is still a run, so the cleanup applies to it; help runs nothing.
+    for arg in args[1:]:
+        if arg == "--help":
+            return exec_rally(args)
+        if arg in ("--no-use", "--no-use=true"):
+            return finish(run(["rally", "task", *args]))
+        if arg == "--":
+            break
+
+    name = report_name(task_file_of(args[1:])) if args[0] == "start" else ""
+
+    # Rally also exits with code 2 on CLI usage errors, so the exit code
+    # alone cannot tell them from SLA failures. Compare the task list before
+    # and after the run to find the task this run created, and report only
+    # that task.
+    before = list_tasks()
+
+    # Start time of the run in UTC for the report names: ISO 8601 date and
+    # time with "-" instead of ":" (":" breaks on Windows, in scp/tar
+    # arguments and in relative URLs) and "UTC" instead of "Z", e.g.
+    # 2026-12-06T15-54-48UTC.
+    started = datetime.datetime.now(datetime.timezone.utc).strftime(
+        "%Y-%m-%dT%H-%M-%SUTC")
+
+    task_rc = run(["rally", "task", *args])
+    if task_rc not in (0, 2):
+        return finish(task_rc)
+
+    new_tasks = list_tasks() - before
+    if len(new_tasks) != 1:
+        log("no single new task found; report not generated.")
+        return finish(task_rc)
+    uuid = new_tasks.pop()
+
+    # Both formats: same name and start time, different extension.
+    base = f"{name or 'task-' + uuid}-{started}"
+    report_file = f"{base}.html"
+    rc = run(["rally", "task", "report", "--uuid", uuid,
+              "--out", os.path.join(WEB_ROOT, report_file)])
+    if rc:
+        return finish(rc)
+    # JSON keeps the full results; "rally task report <file>.json" rebuilds
+    # the HTML report even without the Rally database.
+    rc = run(["rally", "task", "report", "--uuid", uuid, "--json",
+              "--out", os.path.join(WEB_ROOT, f"{base}.json")])
+    if rc:
+        return finish(rc)
+    log(f"report: {WEB_ROOT}/{base}.html, {WEB_ROOT}/{base}.json")
+
+    if make_index:
+        index = os.path.join(WEB_ROOT, "index.html")
+        if os.path.lexists(index) and not os.path.islink(index):
+            log(f"{index} is not a symbolic link; left unchanged.")
+        else:
+            # Replace the link in one step, like "ln -sfn".
+            tmp = f"{index}.rally-task-{os.getpid()}"
+            try:
+                os.symlink(report_file, tmp)
+                os.replace(tmp, index)
+            except OSError as e:
+                log(f"cannot link {index}: {e}")
+                return finish(1)
+
+    return finish(task_rc)
+
+
+def main(argv: List[str]) -> int:
+    paths = os.environ.get("RALLY_PLUGIN_PATHS")
+    os.environ["RALLY_PLUGIN_PATHS"] = (
+        f"{paths},{PLUGIN_DIR}" if paths else PLUGIN_DIR)
+
+    # With no arguments or only --help/-h, print this wrapper's help. Help
+    # for a subcommand (e.g. rally-task start --help) goes to Rally unchanged.
+    first = argv[0] if argv else ""
+    if first in ("", "--help", "-h"):
+        print(HELP.format(web_root=WEB_ROOT,
+                          plugin_paths=os.environ["RALLY_PLUGIN_PATHS"]),
+              end="")
+        return 0
+
+    # Refuse a YAML/JSON file, a Jinja template or stdin given without a
+    # command. start/restart must always be explicit so that a task never
+    # runs unintentionally.
+    if first == "-" or first.lower().endswith(TASK_FILE_SUFFIXES):
+        log(f"no command given. To run it, name start or restart explicitly, "
+            f"e.g. 'rally-task start {first}'.")
+        return 2
+
+    if first in ("cleanup", "cleanup-force"):
+        return cleanup_command(first, argv[1:])
+    if first in ("start", "restart"):
+        return start(argv)
+    # Everything else goes to Rally unchanged.
+    return exec_rally(argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

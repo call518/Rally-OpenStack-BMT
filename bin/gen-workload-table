@@ -17,8 +17,8 @@ workload is added, removed or reordered within one scenario, the script
 names the missing and unused OBJECTIVES keys and fails.
 
 Usage (venv activated, any directory):
-    scripts/gen-workload-table           # update both READMEs
-    scripts/gen-workload-table --check   # only compare; exit 1 if outdated
+    gen-workload-table           # update both READMEs
+    gen-workload-table --check   # only compare; exit 1 if outdated
 
 It also prints the counts that Load and Coverage in the READMEs mention
 (workloads, iterations, [F] workloads by runner); update those by hand.

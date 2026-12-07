@@ -23,5 +23,5 @@ Task의 미해결 항목입니다. 영어판: [ToDo.md](ToDo.md).
 - 갱신 후 대기하고 load balancer를 삭제하는 custom scenario로 대체 (유지보수할
   plugin 코드가 늘어남).
 
-그 전까지는 남은 리소스를 `scripts/rally-cleanup`으로 지웁니다(README의
+그 전까지는 남은 리소스를 `./bin/rally-task cleanup --delete`로 지웁니다(README의
 Cleanup 참고).

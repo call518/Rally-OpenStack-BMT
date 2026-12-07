@@ -23,5 +23,5 @@ Options (not decided):
 - Replace it with a custom scenario that waits after the update and deletes
   the load balancer (more plugin code to maintain).
 
-Until then, remove leftovers with `scripts/rally-cleanup` (see README,
+Until then, remove leftovers with `./bin/rally-task cleanup --delete` (see README,
 Cleanup).
