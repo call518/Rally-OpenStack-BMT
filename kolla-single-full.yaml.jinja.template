@@ -12,14 +12,14 @@
   Workload naming:
     [F] functional: small iteration count, checks that the API path works.
     [P] performance: more iterations and concurrency, read the duration tables.
-  Every workload uses SLA failure_rate max 0. No duration thresholds are set:
+  Every workload's SLA allows no failed iteration. No duration thresholds are set:
   add max_avg_duration / max_seconds_per_iteration after a baseline run.
 
   Environment assumptions (rally env "OpenStack-Kolla-Single", existing users):
     - Scenarios run as the env's existing user (admin / project admin).
       Rally deletes only the resources it created (rally name prefix).
     - Workloads that boot servers use the "network" context: a temporary
-      network 10.2.0.0/24 + router to the external network per workload.
+      network + router to the external network per workload.
     - Quota workloads run in a temporary project (users context), because
       their cleanup resets quotas to the defaults.
     - ReadOnlyAPI.* workloads call only list/show APIs as admin; they create
@@ -89,9 +89,9 @@
 {% set func_times = func_times or 2 %}
 {% set perf_times = perf_times or 20 %}
 {% set perf_concurrency = perf_concurrency or 4 %}
-{# boot_server_from_volume_and_delete keeps every volume (delete_on_termination=0)
-   until the workload cleanup, so its iterations must fit the project's volume
-   quota (20) minus existing volumes. #}
+{# boot_server_from_volume_and_delete keeps every volume (not deleted with its
+   server) until the workload cleanup, so bfv_times must fit the project's
+   volume quota minus the existing volumes. #}
 {% set bfv_times = bfv_times or 15 %}
 {% set api_times = api_times or 100 %}
 {% set api_concurrency = api_concurrency or 10 %}
@@ -359,7 +359,7 @@ subtasks:
             flavor: {name: "{{flavor_name}}"}
             description: "rally updated"
         runner: {constant: {times: 1, concurrency: 1}}
-        # Minimum compute API microversion for server descriptions (2.19, Mitaka).
+        # Minimum compute API microversion that supports server descriptions.
         # Not the cloud's version: any cloud with a higher max version accepts it.
         contexts: {network: {}, api_versions: {nova: {version: "2.19"}}}
         sla: {failure_rate: {max: 0}}
@@ -393,8 +393,8 @@ subtasks:
             volume_size: 1
             new_volume_size: 2
         runner: {constant: {times: 1, concurrency: 1}}
-        # Minimum block storage API microversion for extending an in-use volume
-        # (3.42, Pike). Not the cloud's version: any newer cloud accepts it.
+        # Minimum block storage API microversion that can extend an in-use
+        # volume. Not the cloud's version: any newer cloud accepts it.
         contexts: {network: {}, api_versions: {cinder: {version: "3.42"}}}
         sla: {failure_rate: {max: 0}}
       - description: "[F] boot from a volume snapshot"
