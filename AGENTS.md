@@ -18,8 +18,10 @@ the repository contains and how it is used.
     caused by their image or cloud): change the copy, keeping the user's
     other values. Do not touch the template.
   - A change every user needs (scenarios, a fix to how the task uses
-    Rally, the repository's defaults): change the template. Tell the user
-    to apply it to their copy too; do not overwrite their copy.
+    Rally, the repository's defaults): change the template and, if the
+    copy exists, apply the same edit to the copy in the same step, without
+    asking. Edit only the affected lines and keep the user's own values;
+    never replace the copy with the template. Validate both files.
   - If it is unclear which one is meant, ask before editing.
 - The task is not limited to single-node clouds. Limits of the current test
   cloud (e.g. one compute host) are facts about that environment, not design
