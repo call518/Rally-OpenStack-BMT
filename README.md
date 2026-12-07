@@ -130,6 +130,7 @@ Pass with `--task-args '{"name": value, ...}'`.
 | `flavor_name` | `m1.tiny` | Flavor for servers |
 | `image_ssh_username` | `cirros` | SSH user of the image |
 | `floating_network` | `public-external-net` | External network |
+| `glance_image_location` | CirrOS 0.6.3 download URL | qcow2 image the Glance workloads upload: an http(s) URL or a local file path on the host running Rally |
 
 Load arguments are described in [Load](#load).
 

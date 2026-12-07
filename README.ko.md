@@ -127,6 +127,7 @@ rally-task start --index kolla-single-full.yaml.jinja    # 같음, 그리고 ind
 | `flavor_name` | `m1.tiny` | 서버 flavor |
 | `image_ssh_username` | `cirros` | 이미지의 SSH 사용자 |
 | `floating_network` | `public-external-net` | 외부 네트워크 |
+| `glance_image_location` | CirrOS 0.6.3 다운로드 URL | Glance workload가 업로드하는 qcow2 이미지: http(s) URL 또는 Rally 실행 호스트의 로컬 파일 경로 |
 
 부하 관련 인자는 [부하](#부하)를 참고하십시오.
 

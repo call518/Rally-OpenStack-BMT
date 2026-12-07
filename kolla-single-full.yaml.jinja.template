@@ -80,6 +80,9 @@
 {% set flavor_name = flavor_name or "m1.tiny" %}
 {% set image_ssh_username = image_ssh_username or "cirros" %}
 {% set floating_network = floating_network or "public-external-net" %}
+{# qcow2 image the Glance workloads upload: an http(s) URL or a local file path
+   on the host running Rally (~ is expanded). Every upload reads it again.
+   Local file example: "~/images/cirros-0.6.3-x86_64-disk.img" #}
 {% set glance_image_location = glance_image_location or "http://download.cirros-cloud.net/0.6.3/cirros-0.6.3-x86_64-disk.img" %}
 {# Relative to the directory Rally runs in: run from the repository root. #}
 {% set heat_template_dir = heat_template_dir or "templates/heat" %}
