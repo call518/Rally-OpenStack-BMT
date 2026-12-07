@@ -356,7 +356,7 @@ pre-commit run --all-files  # optional: first run downloads and builds the hook
 ## Appendix: Workloads
 
 The 144 workloads of the default task arguments, in the order of the
-report's Task overview: Category is the report's left menu, `-2` marks the
+report's Task overview. Category is the report's left menu; `-2` marks the
 second workload of the same scenario. Load is iterations × concurrency.
 `[F]` checks that a feature works; `[P]` measures duration. Workloads behind
 a switch that is off by default (`enable_nova_aggregate_hosts`) are not
@@ -370,156 +370,157 @@ After changing the task, update it (venv activated):
 ./bin/gen-workload-table           # rewrite the table in both READMEs
 ```
 
-- If it reports a missing or unused objective, edit `OBJECTIVES` in the
-  script (English and Korean text per workload) and run it again.
+- Type and objective come from each workload's `description` in the task,
+  `"[F] English | Korean"` (or `[P]`); edit them there. A description in
+  another format makes the script fail.
 - It prints the workload and iteration counts; update [Load](#load) and
   [Coverage](#coverage) by hand if they differ.
 
 <!-- workload-table:start -->
-| Category | Scenario | Type | Load | Objective |
-|---|---|---|---|---|
-| Authenticate | `keystone` | `[P]` | 100 × 10 | Keystone token issue throughput |
-|  | `validate_cinder` | `[F]` | 2 × 1 | Cinder accepts a Keystone token |
-|  | `validate_glance` | `[F]` | 2 × 1 | Glance accepts a Keystone token |
-|  | `validate_heat` | `[F]` | 2 × 1 | Heat accepts a Keystone token |
-|  | `validate_neutron` | `[F]` | 2 × 1 | Neutron accepts a Keystone token |
-|  | `validate_nova` | `[F]` | 2 × 1 | Nova accepts a Keystone token |
-|  | `validate_octavia` | `[F]` | 2 × 1 | Octavia accepts a Keystone token |
-| BarbicanContainers | `create_and_delete` | `[F]` | 2 × 1 | Generic container create/delete |
-|  | `create_certificate_and_delete` | `[F]` | 2 × 1 | Certificate container create/delete |
-|  | `create_rsa_and_delete` | `[F]` | 2 × 1 | RSA container create/delete |
-|  | `list` | `[F]` | 2 × 1 | List containers |
-| BarbicanOrders | `list` | `[F]` | 2 × 1 | List orders |
-| BarbicanSecrets | `create_and_delete` | `[P]` | 100 × 10 | Secret create/delete throughput |
-|  | `create_and_get` | `[F]` | 2 × 1 | Secret create and get |
-|  | `create_and_list` | `[F]` | 2 × 1 | Secret create and list |
-|  | `create_symmetric_and_delete` | `[F]` | 2 × 1 | Symmetric key secret create/delete |
-| CinderQos | `create_and_get_qos` | `[F]` | 2 × 1 | QoS spec create and get |
-|  | `create_and_set_qos` | `[F]` | 2 × 1 | QoS spec key update |
-|  | `create_qos_associate_and_disassociate_type` | `[F]` | 1 × 1 | QoS associate/disassociate with a volume type |
-| CinderVolumeBackups | `create_incremental_volume_backup` | `[F]` | 1 × 1 | Incremental backup (cinder-backup) |
-| CinderVolumeTypes | `create_and_delete_volume_type` | `[F]` | 2 × 1 | Volume type create/delete |
-|  | `create_and_set_volume_type_keys` | `[F]` | 2 × 1 | Volume type extra specs |
-|  | `create_and_update_encryption_type` | `[F]` | 1 × 1 | Encryption type update (LUKS) |
-|  | `create_volume_type_add_and_list_type_access` | `[F]` | 2 × 1 | Private volume type access |
-|  | `create_volume_type_and_encryption_type` | `[F]` | 2 × 1 | Encryption type create |
-| CinderVolumes | `create_and_accept_transfer` | `[F]` | 2 × 1 | Volume transfer create and accept |
-|  | `create_and_attach_volume` | `[F]` | 1 × 1 | Attach a volume to a server |
-|  | `create_and_delete_snapshot` | `[F]` | 2 × 1 | Snapshot create/delete |
-|  | `create_and_delete_volume` | `[P]` | 20 × 4 | Empty volume create/delete time |
-|  | `create_and_delete_volume-2` | `[P]` | 20 × 4 | Volume from image create/delete time |
-|  | `create_and_extend_volume` | `[F]` | 2 × 1 | Extend a volume |
-|  | `create_and_restore_volume_backup` | `[F]` | 1 × 1 | Backup and restore (cinder-backup) |
-|  | `create_and_update_volume` | `[F]` | 2 × 1 | Update volume name and description |
-|  | `create_and_upload_volume_to_image` | `[F]` | 1 × 1 | Upload a volume to a Glance image |
-|  | `create_nested_snapshots_and_attach_volume` | `[F]` | 1 × 1 | Nested snapshots attached to a server |
-|  | `create_snapshot_and_attach_volume` | `[F]` | 1 × 1 | Snapshot a volume and attach it |
-|  | `create_volume_and_clone` | `[F]` | 2 × 1 | Clone a volume |
-|  | `create_volume_and_update_readonly_flag` | `[F]` | 2 × 1 | Read-only flag |
-|  | `create_volume_from_snapshot` | `[F]` | 2 × 1 | Volume from a snapshot |
-|  | `modify_volume_metadata` | `[F]` | 2 × 1 | Volume metadata set/delete |
-| GlanceImages | `create_and_deactivate_image` | `[F]` | 1 × 1 | Image deactivate |
-|  | `create_and_delete_image` | `[P]` | 20 × 4 | Image upload/delete time |
-|  | `create_and_download_image` | `[F]` | 1 × 1 | Image download |
-|  | `create_and_update_image` | `[F]` | 1 × 1 | Image upload and update |
-|  | `create_image_and_boot_instances` | `[F]` | 1 × 1 | Upload an image and boot two servers from it |
-|  | `import_and_delete_image` | `[F]` | 1 × 1 | Interoperable image import (glance-direct) |
-|  | `list_images` | `[P]` | 100 × 10 | List images throughput |
-| Gnocchi | `get_status` | `[F]` | 2 × 1 | Measurement processing status |
-|  | `list_capabilities` | `[F]` | 2 × 1 | List aggregation methods |
-| GnocchiArchivePolicy | `create_delete_archive_policy` | `[F]` | 2 × 1 | Archive policy create/delete |
-| GnocchiArchivePolicyRule | `create_delete_archive_policy_rule` | `[F]` | 2 × 1 | Archive policy rule create/delete |
-| GnocchiMetric | `create_delete_metric` | `[P]` | 100 × 10 | Metric create/delete throughput |
-| GnocchiResource | `create_delete_resource` | `[F]` | 2 × 1 | Resource create/delete |
-| GnocchiResourceType | `create_delete_resource_type` | `[F]` | 2 × 1 | Resource type create/delete |
-| HeatStacks | `create_and_delete_stack` | `[F]` | 1 × 1 | Stack with network, server and attached volume |
-|  | `create_and_delete_stack-2` | `[P]` | 20 × 4 | Stack create/delete time (no cloud resources) |
-|  | `create_and_list_stack` | `[F]` | 2 × 1 | Stack create and list |
-|  | `create_check_delete_stack` | `[F]` | 2 × 1 | Stack check |
-|  | `create_snapshot_restore_delete_stack` | `[F]` | 2 × 1 | Stack snapshot and restore |
-|  | `create_stack_and_list_output` | `[F]` | 2 × 1 | List stack outputs |
-|  | `create_stack_and_list_output_via_API` | `[F]` | 2 × 1 | List stack outputs (output API) |
-|  | `create_stack_and_scale` | `[F]` | 1 × 1 | Auto scaling: scale up via policy webhook |
-|  | `create_stack_and_scale-2` | `[F]` | 1 × 1 | Auto scaling: scale down via policy webhook |
-|  | `create_stack_and_show_output` | `[F]` | 2 × 1 | Show a stack output |
-|  | `create_stack_and_show_output_via_API` | `[F]` | 2 × 1 | Show a stack output (output API) |
-|  | `create_suspend_resume_delete_stack` | `[F]` | 2 × 1 | Stack suspend and resume |
-|  | `create_update_delete_stack` | `[F]` | 2 × 1 | Stack update |
-|  | `list_stacks_and_events` | `[F]` | 2 × 1 | List events of stacks |
-|  | `list_stacks_and_resources` | `[F]` | 2 × 1 | List resources of stacks |
-| KeystoneBasic | `add_and_remove_user_role` | `[F]` | 2 × 1 | Role assignment add/remove |
-|  | `authenticate_user_and_validate_token` | `[P]` | 100 × 10 | Token issue and validate throughput |
-|  | `create_add_and_list_user_roles` | `[F]` | 2 × 1 | Add roles to a user and list them |
-|  | `create_and_delete_ec2credential` | `[F]` | 2 × 1 | EC2 credential create/delete |
-|  | `create_and_delete_role` | `[F]` | 2 × 1 | Role create/delete |
-|  | `create_and_delete_service` | `[F]` | 2 × 1 | Service catalog entry create/delete |
-|  | `create_and_list_users` | `[F]` | 2 × 1 | User create and list |
-|  | `create_and_update_user` | `[F]` | 2 × 1 | User update |
-|  | `create_update_and_delete_tenant` | `[F]` | 2 × 1 | Project create/update/delete |
-|  | `create_user_set_enabled_and_delete` | `[F]` | 2 × 1 | User enable/disable |
-|  | `create_user_update_password` | `[F]` | 2 × 1 | User password change |
-|  | `get_entities` | `[F]` | 2 × 1 | Get project, user, role and service by ID |
-| NeutronNetworks | `associate_and_dissociate_floating_ips` | `[F]` | 2 × 1 | Floating IP associate/dissociate |
-|  | `create_and_bind_ports` | `[F]` | 2 × 1 | Bind ports to an agent host |
-|  | `create_and_delete_floating_ips` | `[P]` | 20 × 4 | Floating IP create/delete time |
-|  | `create_and_delete_networks` | `[P]` | 20 × 4 | Network create/delete time |
-|  | `create_and_delete_ports` | `[P]` | 20 × 4 | Port create/delete time |
-|  | `create_and_delete_routers` | `[P]` | 20 × 2 | Router create/delete time |
-|  | `create_and_update_networks` | `[F]` | 2 × 1 | Network update |
-|  | `create_and_update_ports` | `[F]` | 2 × 1 | Port update |
-|  | `create_and_update_routers` | `[F]` | 2 × 1 | Router update |
-|  | `create_and_update_subnets` | `[F]` | 2 × 1 | Subnet update |
-|  | `list_agents` | `[F]` | 2 × 1 | List agents |
-| NeutronSecurityGroup | `create_and_delete_security_group_rule` | `[F]` | 2 × 1 | Security group rule create/delete |
-|  | `create_and_update_security_groups` | `[F]` | 2 × 1 | Security group update |
-| NovaAggregates | `create_and_delete_aggregate` | `[F]` | 2 × 1 | Aggregate create/delete |
-| NovaAvailabilityZones | `list_availability_zones` | `[F]` | 2 × 1 | List availability zones |
-| NovaFlavors | `create_and_delete_flavor` | `[F]` | 2 × 1 | Flavor create/delete |
-|  | `create_flavor_and_add_tenant_access` | `[F]` | 2 × 1 | Private flavor access |
-|  | `create_flavor_and_set_keys` | `[F]` | 2 × 1 | Flavor extra specs |
-| NovaHypervisors | `list_and_get_hypervisors` | `[F]` | 2 × 1 | List hypervisors and show each |
-|  | `list_and_get_uptime_hypervisors` | `[F]` | 2 × 1 | Hypervisor uptime |
-|  | `list_and_search_hypervisors` | `[F]` | 2 × 1 | Search hypervisors by host name |
-|  | `statistics_hypervisors` | `[F]` | 2 × 1 | Hypervisor statistics |
-| NovaKeypair | `boot_and_delete_server_with_keypair` | `[F]` | 1 × 1 | Boot a server with a keypair |
-|  | `create_and_delete_keypair` | `[F]` | 2 × 1 | Keypair create/delete |
-| NovaServerGroups | `create_and_delete_server_group` | `[F]` | 2 × 1 | Server group create/delete |
-| NovaServers | `boot_and_bounce_server` | `[F]` | 1 × 1 | Server stop/start, reboot, pause, suspend, lock, rescue, shelve |
-|  | `boot_and_delete_multiple_servers` | `[P]` | 5 × 1 | Boot several servers in one request |
-|  | `boot_and_delete_server` | `[P]` | 20 × 4 | Server boot/delete time (image-backed) |
-|  | `boot_and_get_console_output` | `[F]` | 1 × 1 | Server console output |
-|  | `boot_and_get_console_url` | `[F]` | 1 × 1 | noVNC console URL |
-|  | `boot_and_rebuild_server` | `[F]` | 1 × 1 | Rebuild a server |
-|  | `boot_and_update_server` | `[F]` | 1 × 1 | Update server name and description |
-|  | `boot_server_and_attach_interface` | `[F]` | 1 × 1 | Hot-plug a network interface |
-|  | `boot_server_associate_and_dissociate_floating_ip` | `[F]` | 1 × 1 | Floating IP associate/dissociate on a server |
-|  | `boot_server_attach_created_volume_and_extend` | `[F]` | 1 × 1 | Extend a volume attached to a running server |
-|  | `boot_server_attach_volume_and_list_attachments` | `[F]` | 1 × 1 | Attach two volumes and list attachments |
-|  | `boot_server_from_volume_and_delete` | `[P]` | 15 × 4 | Server boot/delete time (volume-backed) |
-|  | `boot_server_from_volume_snapshot` | `[F]` | 1 × 1 | Boot from a volume snapshot |
-|  | `list_servers` | `[P]` | 100 × 10 | List servers throughput |
-|  | `snapshot_server` | `[F]` | 1 × 1 | Snapshot a server and boot from it |
-| NovaServices | `list_services` | `[F]` | 2 × 1 | List compute services |
-| Octavia | `create_and_delete_loadbalancers` | `[P]` | 2 × 1 | Load balancer provisioning time |
-|  | `create_and_stats_loadbalancers` | `[F]` | 1 × 1 | Load balancer (amphora) create and stats |
-|  | `create_and_update_loadbalancers` | `[F]` | 1 × 1 | Load balancer update (leaves resources, see ToDo) |
-| Quotas | `cinder_get` | `[F]` | 2 × 1 | Get Cinder quotas |
-|  | `cinder_update` | `[F]` | 2 × 1 | Update Cinder quotas |
-|  | `cinder_update_and_delete` | `[F]` | 2 × 1 | Update and reset Cinder quotas |
-|  | `neutron_update` | `[F]` | 2 × 1 | Update Neutron quotas |
-|  | `nova_get` | `[F]` | 2 × 1 | Get Nova quotas |
-|  | `nova_update` | `[F]` | 2 × 1 | Update Nova quotas |
-|  | `nova_update_and_delete` | `[F]` | 2 × 1 | Update and reset Nova quotas |
-| ReadOnlyAPI | `barbican` | `[P]` | 100 × 10 | Read API load: secrets, containers, orders |
-|  | `cinder` | `[P]` | 100 × 10 | Read API load: volumes, snapshots, backups, types, QoS, services, zones |
-|  | `glance` | `[P]` | 100 × 10 | Read API load: images, stores |
-|  | `gnocchi` | `[P]` | 100 × 10 | Read API load: metrics, resources, types, policies, rules, status |
-|  | `heat` | `[P]` | 100 × 10 | Read API load: stacks, resource types, template versions, services |
-|  | `keystone` | `[P]` | 100 × 10 | Read API load: projects, users, roles, services, endpoints |
-|  | `neutron` | `[P]` | 100 × 10 | Read API load: networks, subnets, ports, routers, floating IPs, security groups and rules, agents, extensions |
-|  | `nova` | `[P]` | 100 × 10 | Read API load: servers, flavors, keypairs, server groups, zones, hypervisors, services, aggregates |
-|  | `octavia` | `[P]` | 100 × 10 | Read API load: load balancers, listeners, pools, health monitors, amphorae, providers, flavors |
-|  | `placement` | `[P]` | 100 × 10 | Read API load: resource providers, resource classes, traits |
-| VMTasks | `boot_runcommand_delete` | `[F]` | 2 × 1 | Boot, floating IP, SSH, metadata service, delete |
-|  | `dd_load_test` | `[P]` | 2 × 1 | dd write/read load inside the guest |
+| Category / Scenario | Type | Load | Objective |
+|---|---|---|---|
+| Authenticate / keystone | `[P]` | 100×10 | Keystone token issue throughput |
+| Authenticate / validate_<wbr>cinder | `[F]` | 2×1 | Cinder accepts a Keystone token |
+| Authenticate / validate_<wbr>glance | `[F]` | 2×1 | Glance accepts a Keystone token |
+| Authenticate / validate_<wbr>heat | `[F]` | 2×1 | Heat accepts a Keystone token |
+| Authenticate / validate_<wbr>neutron | `[F]` | 2×1 | Neutron accepts a Keystone token |
+| Authenticate / validate_<wbr>nova | `[F]` | 2×1 | Nova accepts a Keystone token |
+| Authenticate / validate_<wbr>octavia | `[F]` | 2×1 | Octavia accepts a Keystone token |
+| BarbicanContainers / create_<wbr>and_<wbr>delete | `[F]` | 2×1 | Generic container create/delete |
+| BarbicanContainers / create_<wbr>certificate_<wbr>and_<wbr>delete | `[F]` | 2×1 | Certificate container create/delete |
+| BarbicanContainers / create_<wbr>rsa_<wbr>and_<wbr>delete | `[F]` | 2×1 | RSA container create/delete |
+| BarbicanContainers / list | `[F]` | 2×1 | List containers |
+| BarbicanOrders / list | `[F]` | 2×1 | List orders |
+| BarbicanSecrets / create_<wbr>and_<wbr>delete | `[P]` | 100×10 | Secret create/delete throughput |
+| BarbicanSecrets / create_<wbr>and_<wbr>get | `[F]` | 2×1 | Secret create and get |
+| BarbicanSecrets / create_<wbr>and_<wbr>list | `[F]` | 2×1 | Secret create and list |
+| BarbicanSecrets / create_<wbr>symmetric_<wbr>and_<wbr>delete | `[F]` | 2×1 | Symmetric key secret create/delete |
+| CinderQos / create_<wbr>and_<wbr>get_<wbr>qos | `[F]` | 2×1 | QoS spec create and get |
+| CinderQos / create_<wbr>and_<wbr>set_<wbr>qos | `[F]` | 2×1 | QoS spec key update |
+| CinderQos / create_<wbr>qos_<wbr>associate_<wbr>and_<wbr>disassociate_<wbr>type | `[F]` | 1×1 | QoS associate/disassociate with a volume type |
+| CinderVolumeBackups / create_<wbr>incremental_<wbr>volume_<wbr>backup | `[F]` | 1×1 | Incremental backup (cinder-backup) |
+| CinderVolumeTypes / create_<wbr>and_<wbr>delete_<wbr>volume_<wbr>type | `[F]` | 2×1 | Volume type create/delete |
+| CinderVolumeTypes / create_<wbr>and_<wbr>set_<wbr>volume_<wbr>type_<wbr>keys | `[F]` | 2×1 | Volume type extra specs |
+| CinderVolumeTypes / create_<wbr>and_<wbr>update_<wbr>encryption_<wbr>type | `[F]` | 1×1 | Encryption type update (LUKS) |
+| CinderVolumeTypes / create_<wbr>volume_<wbr>type_<wbr>add_<wbr>and_<wbr>list_<wbr>type_<wbr>access | `[F]` | 2×1 | Private volume type access |
+| CinderVolumeTypes / create_<wbr>volume_<wbr>type_<wbr>and_<wbr>encryption_<wbr>type | `[F]` | 2×1 | Encryption type create |
+| CinderVolumes / create_<wbr>and_<wbr>accept_<wbr>transfer | `[F]` | 2×1 | Volume transfer create and accept |
+| CinderVolumes / create_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | Attach a volume to a server |
+| CinderVolumes / create_<wbr>and_<wbr>delete_<wbr>snapshot | `[F]` | 2×1 | Snapshot create/delete |
+| CinderVolumes / create_<wbr>and_<wbr>delete_<wbr>volume | `[P]` | 20×4 | Empty volume create/delete time |
+| CinderVolumes / create_<wbr>and_<wbr>delete_<wbr>volume-2 | `[P]` | 20×4 | Volume from image create/delete time |
+| CinderVolumes / create_<wbr>and_<wbr>extend_<wbr>volume | `[F]` | 2×1 | Extend a volume |
+| CinderVolumes / create_<wbr>and_<wbr>restore_<wbr>volume_<wbr>backup | `[F]` | 1×1 | Backup and restore (cinder-backup) |
+| CinderVolumes / create_<wbr>and_<wbr>update_<wbr>volume | `[F]` | 2×1 | Update volume name and description |
+| CinderVolumes / create_<wbr>and_<wbr>upload_<wbr>volume_<wbr>to_<wbr>image | `[F]` | 1×1 | Upload a volume to a Glance image |
+| CinderVolumes / create_<wbr>nested_<wbr>snapshots_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | Nested snapshots attached to a server |
+| CinderVolumes / create_<wbr>snapshot_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | Snapshot a volume and attach it |
+| CinderVolumes / create_<wbr>volume_<wbr>and_<wbr>clone | `[F]` | 2×1 | Clone a volume |
+| CinderVolumes / create_<wbr>volume_<wbr>and_<wbr>update_<wbr>readonly_<wbr>flag | `[F]` | 2×1 | Read-only flag |
+| CinderVolumes / create_<wbr>volume_<wbr>from_<wbr>snapshot | `[F]` | 2×1 | Volume from a snapshot |
+| CinderVolumes / modify_<wbr>volume_<wbr>metadata | `[F]` | 2×1 | Volume metadata set/delete |
+| GlanceImages / create_<wbr>and_<wbr>deactivate_<wbr>image | `[F]` | 1×1 | Image deactivate |
+| GlanceImages / create_<wbr>and_<wbr>delete_<wbr>image | `[P]` | 20×4 | Image upload/delete time |
+| GlanceImages / create_<wbr>and_<wbr>download_<wbr>image | `[F]` | 1×1 | Image download |
+| GlanceImages / create_<wbr>and_<wbr>update_<wbr>image | `[F]` | 1×1 | Image upload and update |
+| GlanceImages / create_<wbr>image_<wbr>and_<wbr>boot_<wbr>instances | `[F]` | 1×1 | Upload an image and boot two servers from it |
+| GlanceImages / import_<wbr>and_<wbr>delete_<wbr>image | `[F]` | 1×1 | Interoperable image import (glance-direct) |
+| GlanceImages / list_<wbr>images | `[P]` | 100×10 | List images throughput |
+| Gnocchi / get_<wbr>status | `[F]` | 2×1 | Measurement processing status |
+| Gnocchi / list_<wbr>capabilities | `[F]` | 2×1 | List aggregation methods |
+| GnocchiArchivePolicy / create_<wbr>delete_<wbr>archive_<wbr>policy | `[F]` | 2×1 | Archive policy create/delete |
+| GnocchiArchivePolicyRule / create_<wbr>delete_<wbr>archive_<wbr>policy_<wbr>rule | `[F]` | 2×1 | Archive policy rule create/delete |
+| GnocchiMetric / create_<wbr>delete_<wbr>metric | `[P]` | 100×10 | Metric create/delete throughput |
+| GnocchiResource / create_<wbr>delete_<wbr>resource | `[F]` | 2×1 | Resource create/delete |
+| GnocchiResourceType / create_<wbr>delete_<wbr>resource_<wbr>type | `[F]` | 2×1 | Resource type create/delete |
+| HeatStacks / create_<wbr>and_<wbr>delete_<wbr>stack | `[F]` | 1×1 | Stack with network, server and attached volume |
+| HeatStacks / create_<wbr>and_<wbr>delete_<wbr>stack-2 | `[P]` | 20×4 | Stack create/delete time (no cloud resources) |
+| HeatStacks / create_<wbr>and_<wbr>list_<wbr>stack | `[F]` | 2×1 | Stack create and list |
+| HeatStacks / create_<wbr>check_<wbr>delete_<wbr>stack | `[F]` | 2×1 | Stack check |
+| HeatStacks / create_<wbr>snapshot_<wbr>restore_<wbr>delete_<wbr>stack | `[F]` | 2×1 | Stack snapshot and restore |
+| HeatStacks / create_<wbr>stack_<wbr>and_<wbr>list_<wbr>output | `[F]` | 2×1 | List stack outputs |
+| HeatStacks / create_<wbr>stack_<wbr>and_<wbr>list_<wbr>output_<wbr>via_<wbr>API | `[F]` | 2×1 | List stack outputs (output API) |
+| HeatStacks / create_<wbr>stack_<wbr>and_<wbr>scale | `[F]` | 1×1 | Auto scaling: scale up via policy webhook |
+| HeatStacks / create_<wbr>stack_<wbr>and_<wbr>scale-2 | `[F]` | 1×1 | Auto scaling: scale down via policy webhook |
+| HeatStacks / create_<wbr>stack_<wbr>and_<wbr>show_<wbr>output | `[F]` | 2×1 | Show a stack output |
+| HeatStacks / create_<wbr>stack_<wbr>and_<wbr>show_<wbr>output_<wbr>via_<wbr>API | `[F]` | 2×1 | Show a stack output (output API) |
+| HeatStacks / create_<wbr>suspend_<wbr>resume_<wbr>delete_<wbr>stack | `[F]` | 2×1 | Stack suspend and resume |
+| HeatStacks / create_<wbr>update_<wbr>delete_<wbr>stack | `[F]` | 2×1 | Stack update |
+| HeatStacks / list_<wbr>stacks_<wbr>and_<wbr>events | `[F]` | 2×1 | List events of stacks |
+| HeatStacks / list_<wbr>stacks_<wbr>and_<wbr>resources | `[F]` | 2×1 | List resources of stacks |
+| KeystoneBasic / add_<wbr>and_<wbr>remove_<wbr>user_<wbr>role | `[F]` | 2×1 | Role assignment add/remove |
+| KeystoneBasic / authenticate_<wbr>user_<wbr>and_<wbr>validate_<wbr>token | `[P]` | 100×10 | Token issue and validate throughput |
+| KeystoneBasic / create_<wbr>add_<wbr>and_<wbr>list_<wbr>user_<wbr>roles | `[F]` | 2×1 | Add roles to a user and list them |
+| KeystoneBasic / create_<wbr>and_<wbr>delete_<wbr>ec2credential | `[F]` | 2×1 | EC2 credential create/delete |
+| KeystoneBasic / create_<wbr>and_<wbr>delete_<wbr>role | `[F]` | 2×1 | Role create/delete |
+| KeystoneBasic / create_<wbr>and_<wbr>delete_<wbr>service | `[F]` | 2×1 | Service catalog entry create/delete |
+| KeystoneBasic / create_<wbr>and_<wbr>list_<wbr>users | `[F]` | 2×1 | User create and list |
+| KeystoneBasic / create_<wbr>and_<wbr>update_<wbr>user | `[F]` | 2×1 | User update |
+| KeystoneBasic / create_<wbr>update_<wbr>and_<wbr>delete_<wbr>tenant | `[F]` | 2×1 | Project create/update/delete |
+| KeystoneBasic / create_<wbr>user_<wbr>set_<wbr>enabled_<wbr>and_<wbr>delete | `[F]` | 2×1 | User enable/disable |
+| KeystoneBasic / create_<wbr>user_<wbr>update_<wbr>password | `[F]` | 2×1 | User password change |
+| KeystoneBasic / get_<wbr>entities | `[F]` | 2×1 | Get project, user, role and service by ID |
+| NeutronNetworks / associate_<wbr>and_<wbr>dissociate_<wbr>floating_<wbr>ips | `[F]` | 2×1 | Floating IP associate/dissociate |
+| NeutronNetworks / create_<wbr>and_<wbr>bind_<wbr>ports | `[F]` | 2×1 | Bind ports to an agent host |
+| NeutronNetworks / create_<wbr>and_<wbr>delete_<wbr>floating_<wbr>ips | `[P]` | 20×4 | Floating IP create/delete time |
+| NeutronNetworks / create_<wbr>and_<wbr>delete_<wbr>networks | `[P]` | 20×4 | Network create/delete time |
+| NeutronNetworks / create_<wbr>and_<wbr>delete_<wbr>ports | `[P]` | 20×4 | Port create/delete time |
+| NeutronNetworks / create_<wbr>and_<wbr>delete_<wbr>routers | `[P]` | 20×2 | Router create/delete time |
+| NeutronNetworks / create_<wbr>and_<wbr>update_<wbr>networks | `[F]` | 2×1 | Network update |
+| NeutronNetworks / create_<wbr>and_<wbr>update_<wbr>ports | `[F]` | 2×1 | Port update |
+| NeutronNetworks / create_<wbr>and_<wbr>update_<wbr>routers | `[F]` | 2×1 | Router update |
+| NeutronNetworks / create_<wbr>and_<wbr>update_<wbr>subnets | `[F]` | 2×1 | Subnet update |
+| NeutronNetworks / list_<wbr>agents | `[F]` | 2×1 | List agents |
+| NeutronSecurityGroup / create_<wbr>and_<wbr>delete_<wbr>security_<wbr>group_<wbr>rule | `[F]` | 2×1 | Security group rule create/delete |
+| NeutronSecurityGroup / create_<wbr>and_<wbr>update_<wbr>security_<wbr>groups | `[F]` | 2×1 | Security group update |
+| NovaAggregates / create_<wbr>and_<wbr>delete_<wbr>aggregate | `[F]` | 2×1 | Aggregate create/delete |
+| NovaAvailabilityZones / list_<wbr>availability_<wbr>zones | `[F]` | 2×1 | List availability zones |
+| NovaFlavors / create_<wbr>and_<wbr>delete_<wbr>flavor | `[F]` | 2×1 | Flavor create/delete |
+| NovaFlavors / create_<wbr>flavor_<wbr>and_<wbr>add_<wbr>tenant_<wbr>access | `[F]` | 2×1 | Private flavor access |
+| NovaFlavors / create_<wbr>flavor_<wbr>and_<wbr>set_<wbr>keys | `[F]` | 2×1 | Flavor extra specs |
+| NovaHypervisors / list_<wbr>and_<wbr>get_<wbr>hypervisors | `[F]` | 2×1 | List hypervisors and show each |
+| NovaHypervisors / list_<wbr>and_<wbr>get_<wbr>uptime_<wbr>hypervisors | `[F]` | 2×1 | Hypervisor uptime |
+| NovaHypervisors / list_<wbr>and_<wbr>search_<wbr>hypervisors | `[F]` | 2×1 | Search hypervisors by host name |
+| NovaHypervisors / statistics_<wbr>hypervisors | `[F]` | 2×1 | Hypervisor statistics |
+| NovaKeypair / boot_<wbr>and_<wbr>delete_<wbr>server_<wbr>with_<wbr>keypair | `[F]` | 1×1 | Boot a server with a keypair |
+| NovaKeypair / create_<wbr>and_<wbr>delete_<wbr>keypair | `[F]` | 2×1 | Keypair create/delete |
+| NovaServerGroups / create_<wbr>and_<wbr>delete_<wbr>server_<wbr>group | `[F]` | 2×1 | Server group create/delete |
+| NovaServers / boot_<wbr>and_<wbr>bounce_<wbr>server | `[F]` | 1×1 | Server stop/start, reboot, pause, suspend, lock, rescue, shelve |
+| NovaServers / boot_<wbr>and_<wbr>delete_<wbr>multiple_<wbr>servers | `[P]` | 5×1 | Boot several servers in one request |
+| NovaServers / boot_<wbr>and_<wbr>delete_<wbr>server | `[P]` | 20×4 | Server boot/delete time (image-backed) |
+| NovaServers / boot_<wbr>and_<wbr>get_<wbr>console_<wbr>output | `[F]` | 1×1 | Server console output |
+| NovaServers / boot_<wbr>and_<wbr>get_<wbr>console_<wbr>url | `[F]` | 1×1 | noVNC console URL |
+| NovaServers / boot_<wbr>and_<wbr>rebuild_<wbr>server | `[F]` | 1×1 | Rebuild a server |
+| NovaServers / boot_<wbr>and_<wbr>update_<wbr>server | `[F]` | 1×1 | Update server name and description |
+| NovaServers / boot_<wbr>server_<wbr>and_<wbr>attach_<wbr>interface | `[F]` | 1×1 | Hot-plug a network interface |
+| NovaServers / boot_<wbr>server_<wbr>associate_<wbr>and_<wbr>dissociate_<wbr>floating_<wbr>ip | `[F]` | 1×1 | Floating IP associate/dissociate on a server |
+| NovaServers / boot_<wbr>server_<wbr>attach_<wbr>created_<wbr>volume_<wbr>and_<wbr>extend | `[F]` | 1×1 | Extend a volume attached to a running server |
+| NovaServers / boot_<wbr>server_<wbr>attach_<wbr>volume_<wbr>and_<wbr>list_<wbr>attachments | `[F]` | 1×1 | Attach two volumes and list attachments |
+| NovaServers / boot_<wbr>server_<wbr>from_<wbr>volume_<wbr>and_<wbr>delete | `[P]` | 15×4 | Server boot/delete time (volume-backed) |
+| NovaServers / boot_<wbr>server_<wbr>from_<wbr>volume_<wbr>snapshot | `[F]` | 1×1 | Boot from a volume snapshot |
+| NovaServers / list_<wbr>servers | `[P]` | 100×10 | List servers throughput |
+| NovaServers / snapshot_<wbr>server | `[F]` | 1×1 | Snapshot a server and boot from it |
+| NovaServices / list_<wbr>services | `[F]` | 2×1 | List compute services |
+| Octavia / create_<wbr>and_<wbr>delete_<wbr>loadbalancers | `[P]` | 2×1 | Load balancer provisioning time |
+| Octavia / create_<wbr>and_<wbr>stats_<wbr>loadbalancers | `[F]` | 1×1 | Load balancer (amphora) create and stats |
+| Octavia / create_<wbr>and_<wbr>update_<wbr>loadbalancers | `[F]` | 1×1 | Load balancer update (leaves resources, see ToDo) |
+| Quotas / cinder_<wbr>get | `[F]` | 2×1 | Get Cinder quotas |
+| Quotas / cinder_<wbr>update | `[F]` | 2×1 | Update Cinder quotas |
+| Quotas / cinder_<wbr>update_<wbr>and_<wbr>delete | `[F]` | 2×1 | Update and reset Cinder quotas |
+| Quotas / neutron_<wbr>update | `[F]` | 2×1 | Update Neutron quotas |
+| Quotas / nova_<wbr>get | `[F]` | 2×1 | Get Nova quotas |
+| Quotas / nova_<wbr>update | `[F]` | 2×1 | Update Nova quotas |
+| Quotas / nova_<wbr>update_<wbr>and_<wbr>delete | `[F]` | 2×1 | Update and reset Nova quotas |
+| ReadOnlyAPI / barbican | `[P]` | 100×10 | Read API load: secrets, containers, orders |
+| ReadOnlyAPI / cinder | `[P]` | 100×10 | Read API load: volumes, snapshots, backups, types, QoS, services, zones |
+| ReadOnlyAPI / glance | `[P]` | 100×10 | Read API load: images, stores |
+| ReadOnlyAPI / gnocchi | `[P]` | 100×10 | Read API load: metrics, resources, types, policies, rules, status |
+| ReadOnlyAPI / heat | `[P]` | 100×10 | Read API load: stacks, resource types, template versions, services |
+| ReadOnlyAPI / keystone | `[P]` | 100×10 | Read API load: projects, users, roles, services, endpoints |
+| ReadOnlyAPI / neutron | `[P]` | 100×10 | Read API load: networks, subnets, ports, routers, floating IPs, security groups and rules, agents, extensions |
+| ReadOnlyAPI / nova | `[P]` | 100×10 | Read API load: servers, flavors, keypairs, server groups, zones, hypervisors, services, aggregates |
+| ReadOnlyAPI / octavia | `[P]` | 100×10 | Read API load: load balancers, listeners, pools, health monitors, amphorae, providers, flavors |
+| ReadOnlyAPI / placement | `[P]` | 100×10 | Read API load: resource providers, resource classes, traits |
+| VMTasks / boot_<wbr>runcommand_<wbr>delete | `[F]` | 2×1 | Boot, floating IP, SSH, metadata service, delete |
+| VMTasks / dd_<wbr>load_<wbr>test | `[P]` | 2×1 | dd write/read load inside the guest |
 <!-- workload-table:end -->

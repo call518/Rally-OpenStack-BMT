@@ -359,156 +359,157 @@ Task를 바꾼 뒤에는 다음과 같이 갱신합니다(venv 활성화 상태)
 ./bin/gen-workload-table           # 두 README의 표를 다시 씀
 ```
 
-- 목표 문구가 없거나(missing) 남는다고(unused) 나오면, 스크립트의
-  `OBJECTIVES`(workload별 영어·한국어 문구)를 고친 뒤 다시 실행합니다.
+- 유형과 목표 문구는 task에 있는 각 workload의 `description`,
+  `"[F] English | Korean"`(또는 `[P]`)에서 가져오므로 task에서 고칩니다.
+  형식이 다른 description이 있으면 스크립트가 실패합니다.
 - 출력되는 workload 수와 반복 수가 [부하](#부하), [테스트 범위](#테스트-범위)의
   숫자와 다르면 직접 고칩니다.
 
 <!-- workload-table:start -->
-| Category | Scenario | 구분 | 부하 | 목표 |
-|---|---|---|---|---|
-| Authenticate | `keystone` | `[P]` | 100 × 10 | Keystone token 발급 처리량 |
-|  | `validate_cinder` | `[F]` | 2 × 1 | Cinder가 Keystone token을 수락하는지 |
-|  | `validate_glance` | `[F]` | 2 × 1 | Glance가 Keystone token을 수락하는지 |
-|  | `validate_heat` | `[F]` | 2 × 1 | Heat가 Keystone token을 수락하는지 |
-|  | `validate_neutron` | `[F]` | 2 × 1 | Neutron이 Keystone token을 수락하는지 |
-|  | `validate_nova` | `[F]` | 2 × 1 | Nova가 Keystone token을 수락하는지 |
-|  | `validate_octavia` | `[F]` | 2 × 1 | Octavia가 Keystone token을 수락하는지 |
-| BarbicanContainers | `create_and_delete` | `[F]` | 2 × 1 | Generic container 생성/삭제 |
-|  | `create_certificate_and_delete` | `[F]` | 2 × 1 | Certificate container 생성/삭제 |
-|  | `create_rsa_and_delete` | `[F]` | 2 × 1 | RSA container 생성/삭제 |
-|  | `list` | `[F]` | 2 × 1 | Container 목록 조회 |
-| BarbicanOrders | `list` | `[F]` | 2 × 1 | Order 목록 조회 |
-| BarbicanSecrets | `create_and_delete` | `[P]` | 100 × 10 | Secret 생성/삭제 처리량 |
-|  | `create_and_get` | `[F]` | 2 × 1 | Secret 생성 및 조회 |
-|  | `create_and_list` | `[F]` | 2 × 1 | Secret 생성 및 목록 조회 |
-|  | `create_symmetric_and_delete` | `[F]` | 2 × 1 | 대칭 키 secret 생성/삭제 |
-| CinderQos | `create_and_get_qos` | `[F]` | 2 × 1 | QoS spec 생성 및 조회 |
-|  | `create_and_set_qos` | `[F]` | 2 × 1 | QoS spec 키 변경 |
-|  | `create_qos_associate_and_disassociate_type` | `[F]` | 1 × 1 | QoS와 volume type 연결/해제 |
-| CinderVolumeBackups | `create_incremental_volume_backup` | `[F]` | 1 × 1 | 증분 backup (cinder-backup) |
-| CinderVolumeTypes | `create_and_delete_volume_type` | `[F]` | 2 × 1 | Volume type 생성/삭제 |
-|  | `create_and_set_volume_type_keys` | `[F]` | 2 × 1 | Volume type extra spec 설정 |
-|  | `create_and_update_encryption_type` | `[F]` | 1 × 1 | Encryption type 변경 (LUKS) |
-|  | `create_volume_type_add_and_list_type_access` | `[F]` | 2 × 1 | Private volume type 접근 권한 |
-|  | `create_volume_type_and_encryption_type` | `[F]` | 2 × 1 | Encryption type 생성 |
-| CinderVolumes | `create_and_accept_transfer` | `[F]` | 2 × 1 | Volume transfer 생성 및 수락 |
-|  | `create_and_attach_volume` | `[F]` | 1 × 1 | 서버에 volume 연결 |
-|  | `create_and_delete_snapshot` | `[F]` | 2 × 1 | Snapshot 생성/삭제 |
-|  | `create_and_delete_volume` | `[P]` | 20 × 4 | 빈 volume 생성/삭제 시간 |
-|  | `create_and_delete_volume-2` | `[P]` | 20 × 4 | 이미지 기반 volume 생성/삭제 시간 |
-|  | `create_and_extend_volume` | `[F]` | 2 × 1 | Volume 확장 |
-|  | `create_and_restore_volume_backup` | `[F]` | 1 × 1 | Backup 및 복원 (cinder-backup) |
-|  | `create_and_update_volume` | `[F]` | 2 × 1 | Volume 이름과 설명 변경 |
-|  | `create_and_upload_volume_to_image` | `[F]` | 1 × 1 | Volume을 Glance 이미지로 업로드 |
-|  | `create_nested_snapshots_and_attach_volume` | `[F]` | 1 × 1 | 중첩 snapshot을 서버에 연결 |
-|  | `create_snapshot_and_attach_volume` | `[F]` | 1 × 1 | Volume snapshot 후 연결 |
-|  | `create_volume_and_clone` | `[F]` | 2 × 1 | Volume 복제 |
-|  | `create_volume_and_update_readonly_flag` | `[F]` | 2 × 1 | 읽기 전용 플래그 |
-|  | `create_volume_from_snapshot` | `[F]` | 2 × 1 | Snapshot에서 volume 생성 |
-|  | `modify_volume_metadata` | `[F]` | 2 × 1 | Volume metadata 설정/삭제 |
-| GlanceImages | `create_and_deactivate_image` | `[F]` | 1 × 1 | 이미지 비활성화 |
-|  | `create_and_delete_image` | `[P]` | 20 × 4 | 이미지 업로드/삭제 시간 |
-|  | `create_and_download_image` | `[F]` | 1 × 1 | 이미지 다운로드 |
-|  | `create_and_update_image` | `[F]` | 1 × 1 | 이미지 업로드 및 변경 |
-|  | `create_image_and_boot_instances` | `[F]` | 1 × 1 | 이미지 업로드 후 서버 2대 부팅 |
-|  | `import_and_delete_image` | `[F]` | 1 × 1 | Interoperable image import (glance-direct) |
-|  | `list_images` | `[P]` | 100 × 10 | 이미지 목록 조회 처리량 |
-| Gnocchi | `get_status` | `[F]` | 2 × 1 | 측정값 처리 상태 조회 |
-|  | `list_capabilities` | `[F]` | 2 × 1 | 집계 방식 목록 조회 |
-| GnocchiArchivePolicy | `create_delete_archive_policy` | `[F]` | 2 × 1 | Archive policy 생성/삭제 |
-| GnocchiArchivePolicyRule | `create_delete_archive_policy_rule` | `[F]` | 2 × 1 | Archive policy rule 생성/삭제 |
-| GnocchiMetric | `create_delete_metric` | `[P]` | 100 × 10 | Metric 생성/삭제 처리량 |
-| GnocchiResource | `create_delete_resource` | `[F]` | 2 × 1 | Resource 생성/삭제 |
-| GnocchiResourceType | `create_delete_resource_type` | `[F]` | 2 × 1 | Resource type 생성/삭제 |
-| HeatStacks | `create_and_delete_stack` | `[F]` | 1 × 1 | Network, 서버, 연결된 volume이 있는 stack |
-|  | `create_and_delete_stack-2` | `[P]` | 20 × 4 | Stack 생성/삭제 시간 (클라우드 리소스 없음) |
-|  | `create_and_list_stack` | `[F]` | 2 × 1 | Stack 생성 및 목록 조회 |
-|  | `create_check_delete_stack` | `[F]` | 2 × 1 | Stack check |
-|  | `create_snapshot_restore_delete_stack` | `[F]` | 2 × 1 | Stack snapshot 및 복원 |
-|  | `create_stack_and_list_output` | `[F]` | 2 × 1 | Stack output 목록 조회 |
-|  | `create_stack_and_list_output_via_API` | `[F]` | 2 × 1 | Stack output 목록 조회 (output API) |
-|  | `create_stack_and_scale` | `[F]` | 1 × 1 | Auto scaling: policy webhook으로 scale up |
-|  | `create_stack_and_scale-2` | `[F]` | 1 × 1 | Auto scaling: policy webhook으로 scale down |
-|  | `create_stack_and_show_output` | `[F]` | 2 × 1 | Stack output 조회 |
-|  | `create_stack_and_show_output_via_API` | `[F]` | 2 × 1 | Stack output 조회 (output API) |
-|  | `create_suspend_resume_delete_stack` | `[F]` | 2 × 1 | Stack suspend 및 resume |
-|  | `create_update_delete_stack` | `[F]` | 2 × 1 | Stack 변경 |
-|  | `list_stacks_and_events` | `[F]` | 2 × 1 | Stack event 목록 조회 |
-|  | `list_stacks_and_resources` | `[F]` | 2 × 1 | Stack resource 목록 조회 |
-| KeystoneBasic | `add_and_remove_user_role` | `[F]` | 2 × 1 | Role 할당 추가/제거 |
-|  | `authenticate_user_and_validate_token` | `[P]` | 100 × 10 | Token 발급 및 검증 처리량 |
-|  | `create_add_and_list_user_roles` | `[F]` | 2 × 1 | 사용자 role 추가 및 목록 조회 |
-|  | `create_and_delete_ec2credential` | `[F]` | 2 × 1 | EC2 credential 생성/삭제 |
-|  | `create_and_delete_role` | `[F]` | 2 × 1 | Role 생성/삭제 |
-|  | `create_and_delete_service` | `[F]` | 2 × 1 | Service catalog 항목 생성/삭제 |
-|  | `create_and_list_users` | `[F]` | 2 × 1 | 사용자 생성 및 목록 조회 |
-|  | `create_and_update_user` | `[F]` | 2 × 1 | 사용자 변경 |
-|  | `create_update_and_delete_tenant` | `[F]` | 2 × 1 | Project 생성/변경/삭제 |
-|  | `create_user_set_enabled_and_delete` | `[F]` | 2 × 1 | 사용자 활성화/비활성화 |
-|  | `create_user_update_password` | `[F]` | 2 × 1 | 사용자 비밀번호 변경 |
-|  | `get_entities` | `[F]` | 2 × 1 | ID로 project, 사용자, role, service 조회 |
-| NeutronNetworks | `associate_and_dissociate_floating_ips` | `[F]` | 2 × 1 | Floating IP 연결/해제 |
-|  | `create_and_bind_ports` | `[F]` | 2 × 1 | Port를 agent 호스트에 바인딩 |
-|  | `create_and_delete_floating_ips` | `[P]` | 20 × 4 | Floating IP 생성/삭제 시간 |
-|  | `create_and_delete_networks` | `[P]` | 20 × 4 | Network 생성/삭제 시간 |
-|  | `create_and_delete_ports` | `[P]` | 20 × 4 | Port 생성/삭제 시간 |
-|  | `create_and_delete_routers` | `[P]` | 20 × 2 | Router 생성/삭제 시간 |
-|  | `create_and_update_networks` | `[F]` | 2 × 1 | Network 변경 |
-|  | `create_and_update_ports` | `[F]` | 2 × 1 | Port 변경 |
-|  | `create_and_update_routers` | `[F]` | 2 × 1 | Router 변경 |
-|  | `create_and_update_subnets` | `[F]` | 2 × 1 | Subnet 변경 |
-|  | `list_agents` | `[F]` | 2 × 1 | Agent 목록 조회 |
-| NeutronSecurityGroup | `create_and_delete_security_group_rule` | `[F]` | 2 × 1 | Security group rule 생성/삭제 |
-|  | `create_and_update_security_groups` | `[F]` | 2 × 1 | Security group 변경 |
-| NovaAggregates | `create_and_delete_aggregate` | `[F]` | 2 × 1 | Aggregate 생성/삭제 |
-| NovaAvailabilityZones | `list_availability_zones` | `[F]` | 2 × 1 | Availability zone 목록 조회 |
-| NovaFlavors | `create_and_delete_flavor` | `[F]` | 2 × 1 | Flavor 생성/삭제 |
-|  | `create_flavor_and_add_tenant_access` | `[F]` | 2 × 1 | Private flavor 접근 권한 |
-|  | `create_flavor_and_set_keys` | `[F]` | 2 × 1 | Flavor extra spec 설정 |
-| NovaHypervisors | `list_and_get_hypervisors` | `[F]` | 2 × 1 | Hypervisor 목록 및 상세 조회 |
-|  | `list_and_get_uptime_hypervisors` | `[F]` | 2 × 1 | Hypervisor uptime 조회 |
-|  | `list_and_search_hypervisors` | `[F]` | 2 × 1 | 호스트 이름으로 hypervisor 검색 |
-|  | `statistics_hypervisors` | `[F]` | 2 × 1 | Hypervisor 통계 조회 |
-| NovaKeypair | `boot_and_delete_server_with_keypair` | `[F]` | 1 × 1 | Keypair로 서버 부팅 |
-|  | `create_and_delete_keypair` | `[F]` | 2 × 1 | Keypair 생성/삭제 |
-| NovaServerGroups | `create_and_delete_server_group` | `[F]` | 2 × 1 | Server group 생성/삭제 |
-| NovaServers | `boot_and_bounce_server` | `[F]` | 1 × 1 | 서버 stop/start, reboot, pause, suspend, lock, rescue, shelve |
-|  | `boot_and_delete_multiple_servers` | `[P]` | 5 × 1 | 한 번의 요청으로 여러 서버 부팅 |
-|  | `boot_and_delete_server` | `[P]` | 20 × 4 | 서버 부팅/삭제 시간 (이미지 기반) |
-|  | `boot_and_get_console_output` | `[F]` | 1 × 1 | 서버 console 출력 조회 |
-|  | `boot_and_get_console_url` | `[F]` | 1 × 1 | noVNC console URL 조회 |
-|  | `boot_and_rebuild_server` | `[F]` | 1 × 1 | 서버 rebuild |
-|  | `boot_and_update_server` | `[F]` | 1 × 1 | 서버 이름과 설명 변경 |
-|  | `boot_server_and_attach_interface` | `[F]` | 1 × 1 | Network interface hot-plug |
-|  | `boot_server_associate_and_dissociate_floating_ip` | `[F]` | 1 × 1 | 서버에 floating IP 연결/해제 |
-|  | `boot_server_attach_created_volume_and_extend` | `[F]` | 1 × 1 | 실행 중인 서버에 연결된 volume 확장 |
-|  | `boot_server_attach_volume_and_list_attachments` | `[F]` | 1 × 1 | Volume 2개 연결 및 연결 목록 조회 |
-|  | `boot_server_from_volume_and_delete` | `[P]` | 15 × 4 | 서버 부팅/삭제 시간 (volume 기반) |
-|  | `boot_server_from_volume_snapshot` | `[F]` | 1 × 1 | Volume snapshot에서 부팅 |
-|  | `list_servers` | `[P]` | 100 × 10 | 서버 목록 조회 처리량 |
-|  | `snapshot_server` | `[F]` | 1 × 1 | 서버 snapshot 후 그 이미지로 부팅 |
-| NovaServices | `list_services` | `[F]` | 2 × 1 | Compute service 목록 조회 |
-| Octavia | `create_and_delete_loadbalancers` | `[P]` | 2 × 1 | Load balancer 프로비저닝 시간 |
-|  | `create_and_stats_loadbalancers` | `[F]` | 1 × 1 | Load balancer(amphora) 생성 및 통계 조회 |
-|  | `create_and_update_loadbalancers` | `[F]` | 1 × 1 | Load balancer 변경 (리소스 남음, ToDo 참고) |
-| Quotas | `cinder_get` | `[F]` | 2 × 1 | Cinder quota 조회 |
-|  | `cinder_update` | `[F]` | 2 × 1 | Cinder quota 변경 |
-|  | `cinder_update_and_delete` | `[F]` | 2 × 1 | Cinder quota 변경 및 초기화 |
-|  | `neutron_update` | `[F]` | 2 × 1 | Neutron quota 변경 |
-|  | `nova_get` | `[F]` | 2 × 1 | Nova quota 조회 |
-|  | `nova_update` | `[F]` | 2 × 1 | Nova quota 변경 |
-|  | `nova_update_and_delete` | `[F]` | 2 × 1 | Nova quota 변경 및 초기화 |
-| ReadOnlyAPI | `barbican` | `[P]` | 100 × 10 | 조회 API 부하: secret, container, order |
-|  | `cinder` | `[P]` | 100 × 10 | 조회 API 부하: volume, snapshot, backup, type, QoS, service, zone |
-|  | `glance` | `[P]` | 100 × 10 | 조회 API 부하: image, store |
-|  | `gnocchi` | `[P]` | 100 × 10 | 조회 API 부하: metric, resource, type, policy, rule, status |
-|  | `heat` | `[P]` | 100 × 10 | 조회 API 부하: stack, resource type, template version, service |
-|  | `keystone` | `[P]` | 100 × 10 | 조회 API 부하: project, user, role, service, endpoint |
-|  | `neutron` | `[P]` | 100 × 10 | 조회 API 부하: network, subnet, port, router, floating IP, security group·rule, agent, extension |
-|  | `nova` | `[P]` | 100 × 10 | 조회 API 부하: server, flavor, keypair, server group, zone, hypervisor, service, aggregate |
-|  | `octavia` | `[P]` | 100 × 10 | 조회 API 부하: load balancer, listener, pool, health monitor, amphora, provider, flavor |
-|  | `placement` | `[P]` | 100 × 10 | 조회 API 부하: resource provider, resource class, trait |
-| VMTasks | `boot_runcommand_delete` | `[F]` | 2 × 1 | 부팅, floating IP, SSH, metadata service, 삭제 |
-|  | `dd_load_test` | `[P]` | 2 × 1 | 게스트 내부 dd 쓰기/읽기 부하 |
+| Category / Scenario | 구분 | 부하 | 목표 |
+|---|---|---|---|
+| Authenticate / keystone | `[P]` | 100×10 | Keystone token 발급 처리량 |
+| Authenticate / validate_<wbr>cinder | `[F]` | 2×1 | Cinder가 Keystone token을 수락하는지 |
+| Authenticate / validate_<wbr>glance | `[F]` | 2×1 | Glance가 Keystone token을 수락하는지 |
+| Authenticate / validate_<wbr>heat | `[F]` | 2×1 | Heat가 Keystone token을 수락하는지 |
+| Authenticate / validate_<wbr>neutron | `[F]` | 2×1 | Neutron이 Keystone token을 수락하는지 |
+| Authenticate / validate_<wbr>nova | `[F]` | 2×1 | Nova가 Keystone token을 수락하는지 |
+| Authenticate / validate_<wbr>octavia | `[F]` | 2×1 | Octavia가 Keystone token을 수락하는지 |
+| BarbicanContainers / create_<wbr>and_<wbr>delete | `[F]` | 2×1 | Generic container 생성/삭제 |
+| BarbicanContainers / create_<wbr>certificate_<wbr>and_<wbr>delete | `[F]` | 2×1 | Certificate container 생성/삭제 |
+| BarbicanContainers / create_<wbr>rsa_<wbr>and_<wbr>delete | `[F]` | 2×1 | RSA container 생성/삭제 |
+| BarbicanContainers / list | `[F]` | 2×1 | Container 목록 조회 |
+| BarbicanOrders / list | `[F]` | 2×1 | Order 목록 조회 |
+| BarbicanSecrets / create_<wbr>and_<wbr>delete | `[P]` | 100×10 | Secret 생성/삭제 처리량 |
+| BarbicanSecrets / create_<wbr>and_<wbr>get | `[F]` | 2×1 | Secret 생성 및 조회 |
+| BarbicanSecrets / create_<wbr>and_<wbr>list | `[F]` | 2×1 | Secret 생성 및 목록 조회 |
+| BarbicanSecrets / create_<wbr>symmetric_<wbr>and_<wbr>delete | `[F]` | 2×1 | 대칭 키 secret 생성/삭제 |
+| CinderQos / create_<wbr>and_<wbr>get_<wbr>qos | `[F]` | 2×1 | QoS spec 생성 및 조회 |
+| CinderQos / create_<wbr>and_<wbr>set_<wbr>qos | `[F]` | 2×1 | QoS spec 키 변경 |
+| CinderQos / create_<wbr>qos_<wbr>associate_<wbr>and_<wbr>disassociate_<wbr>type | `[F]` | 1×1 | QoS와 volume type 연결/해제 |
+| CinderVolumeBackups / create_<wbr>incremental_<wbr>volume_<wbr>backup | `[F]` | 1×1 | 증분 backup (cinder-backup) |
+| CinderVolumeTypes / create_<wbr>and_<wbr>delete_<wbr>volume_<wbr>type | `[F]` | 2×1 | Volume type 생성/삭제 |
+| CinderVolumeTypes / create_<wbr>and_<wbr>set_<wbr>volume_<wbr>type_<wbr>keys | `[F]` | 2×1 | Volume type extra spec 설정 |
+| CinderVolumeTypes / create_<wbr>and_<wbr>update_<wbr>encryption_<wbr>type | `[F]` | 1×1 | Encryption type 변경 (LUKS) |
+| CinderVolumeTypes / create_<wbr>volume_<wbr>type_<wbr>add_<wbr>and_<wbr>list_<wbr>type_<wbr>access | `[F]` | 2×1 | Private volume type 접근 권한 |
+| CinderVolumeTypes / create_<wbr>volume_<wbr>type_<wbr>and_<wbr>encryption_<wbr>type | `[F]` | 2×1 | Encryption type 생성 |
+| CinderVolumes / create_<wbr>and_<wbr>accept_<wbr>transfer | `[F]` | 2×1 | Volume transfer 생성 및 수락 |
+| CinderVolumes / create_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | 서버에 volume 연결 |
+| CinderVolumes / create_<wbr>and_<wbr>delete_<wbr>snapshot | `[F]` | 2×1 | Snapshot 생성/삭제 |
+| CinderVolumes / create_<wbr>and_<wbr>delete_<wbr>volume | `[P]` | 20×4 | 빈 volume 생성/삭제 시간 |
+| CinderVolumes / create_<wbr>and_<wbr>delete_<wbr>volume-2 | `[P]` | 20×4 | 이미지 기반 volume 생성/삭제 시간 |
+| CinderVolumes / create_<wbr>and_<wbr>extend_<wbr>volume | `[F]` | 2×1 | Volume 확장 |
+| CinderVolumes / create_<wbr>and_<wbr>restore_<wbr>volume_<wbr>backup | `[F]` | 1×1 | Backup 및 복원 (cinder-backup) |
+| CinderVolumes / create_<wbr>and_<wbr>update_<wbr>volume | `[F]` | 2×1 | Volume 이름과 설명 변경 |
+| CinderVolumes / create_<wbr>and_<wbr>upload_<wbr>volume_<wbr>to_<wbr>image | `[F]` | 1×1 | Volume을 Glance 이미지로 업로드 |
+| CinderVolumes / create_<wbr>nested_<wbr>snapshots_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | 중첩 snapshot을 서버에 연결 |
+| CinderVolumes / create_<wbr>snapshot_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | Volume snapshot 후 연결 |
+| CinderVolumes / create_<wbr>volume_<wbr>and_<wbr>clone | `[F]` | 2×1 | Volume 복제 |
+| CinderVolumes / create_<wbr>volume_<wbr>and_<wbr>update_<wbr>readonly_<wbr>flag | `[F]` | 2×1 | 읽기 전용 플래그 |
+| CinderVolumes / create_<wbr>volume_<wbr>from_<wbr>snapshot | `[F]` | 2×1 | Snapshot에서 volume 생성 |
+| CinderVolumes / modify_<wbr>volume_<wbr>metadata | `[F]` | 2×1 | Volume metadata 설정/삭제 |
+| GlanceImages / create_<wbr>and_<wbr>deactivate_<wbr>image | `[F]` | 1×1 | 이미지 비활성화 |
+| GlanceImages / create_<wbr>and_<wbr>delete_<wbr>image | `[P]` | 20×4 | 이미지 업로드/삭제 시간 |
+| GlanceImages / create_<wbr>and_<wbr>download_<wbr>image | `[F]` | 1×1 | 이미지 다운로드 |
+| GlanceImages / create_<wbr>and_<wbr>update_<wbr>image | `[F]` | 1×1 | 이미지 업로드 및 변경 |
+| GlanceImages / create_<wbr>image_<wbr>and_<wbr>boot_<wbr>instances | `[F]` | 1×1 | 이미지 업로드 후 서버 2대 부팅 |
+| GlanceImages / import_<wbr>and_<wbr>delete_<wbr>image | `[F]` | 1×1 | Interoperable image import (glance-direct) |
+| GlanceImages / list_<wbr>images | `[P]` | 100×10 | 이미지 목록 조회 처리량 |
+| Gnocchi / get_<wbr>status | `[F]` | 2×1 | 측정값 처리 상태 조회 |
+| Gnocchi / list_<wbr>capabilities | `[F]` | 2×1 | 집계 방식 목록 조회 |
+| GnocchiArchivePolicy / create_<wbr>delete_<wbr>archive_<wbr>policy | `[F]` | 2×1 | Archive policy 생성/삭제 |
+| GnocchiArchivePolicyRule / create_<wbr>delete_<wbr>archive_<wbr>policy_<wbr>rule | `[F]` | 2×1 | Archive policy rule 생성/삭제 |
+| GnocchiMetric / create_<wbr>delete_<wbr>metric | `[P]` | 100×10 | Metric 생성/삭제 처리량 |
+| GnocchiResource / create_<wbr>delete_<wbr>resource | `[F]` | 2×1 | Resource 생성/삭제 |
+| GnocchiResourceType / create_<wbr>delete_<wbr>resource_<wbr>type | `[F]` | 2×1 | Resource type 생성/삭제 |
+| HeatStacks / create_<wbr>and_<wbr>delete_<wbr>stack | `[F]` | 1×1 | Network, 서버, 연결된 volume이 있는 stack |
+| HeatStacks / create_<wbr>and_<wbr>delete_<wbr>stack-2 | `[P]` | 20×4 | Stack 생성/삭제 시간 (클라우드 리소스 없음) |
+| HeatStacks / create_<wbr>and_<wbr>list_<wbr>stack | `[F]` | 2×1 | Stack 생성 및 목록 조회 |
+| HeatStacks / create_<wbr>check_<wbr>delete_<wbr>stack | `[F]` | 2×1 | Stack check |
+| HeatStacks / create_<wbr>snapshot_<wbr>restore_<wbr>delete_<wbr>stack | `[F]` | 2×1 | Stack snapshot 및 복원 |
+| HeatStacks / create_<wbr>stack_<wbr>and_<wbr>list_<wbr>output | `[F]` | 2×1 | Stack output 목록 조회 |
+| HeatStacks / create_<wbr>stack_<wbr>and_<wbr>list_<wbr>output_<wbr>via_<wbr>API | `[F]` | 2×1 | Stack output 목록 조회 (output API) |
+| HeatStacks / create_<wbr>stack_<wbr>and_<wbr>scale | `[F]` | 1×1 | Auto scaling: policy webhook으로 scale up |
+| HeatStacks / create_<wbr>stack_<wbr>and_<wbr>scale-2 | `[F]` | 1×1 | Auto scaling: policy webhook으로 scale down |
+| HeatStacks / create_<wbr>stack_<wbr>and_<wbr>show_<wbr>output | `[F]` | 2×1 | Stack output 조회 |
+| HeatStacks / create_<wbr>stack_<wbr>and_<wbr>show_<wbr>output_<wbr>via_<wbr>API | `[F]` | 2×1 | Stack output 조회 (output API) |
+| HeatStacks / create_<wbr>suspend_<wbr>resume_<wbr>delete_<wbr>stack | `[F]` | 2×1 | Stack suspend 및 resume |
+| HeatStacks / create_<wbr>update_<wbr>delete_<wbr>stack | `[F]` | 2×1 | Stack 변경 |
+| HeatStacks / list_<wbr>stacks_<wbr>and_<wbr>events | `[F]` | 2×1 | Stack event 목록 조회 |
+| HeatStacks / list_<wbr>stacks_<wbr>and_<wbr>resources | `[F]` | 2×1 | Stack resource 목록 조회 |
+| KeystoneBasic / add_<wbr>and_<wbr>remove_<wbr>user_<wbr>role | `[F]` | 2×1 | Role 할당 추가/제거 |
+| KeystoneBasic / authenticate_<wbr>user_<wbr>and_<wbr>validate_<wbr>token | `[P]` | 100×10 | Token 발급 및 검증 처리량 |
+| KeystoneBasic / create_<wbr>add_<wbr>and_<wbr>list_<wbr>user_<wbr>roles | `[F]` | 2×1 | 사용자 role 추가 및 목록 조회 |
+| KeystoneBasic / create_<wbr>and_<wbr>delete_<wbr>ec2credential | `[F]` | 2×1 | EC2 credential 생성/삭제 |
+| KeystoneBasic / create_<wbr>and_<wbr>delete_<wbr>role | `[F]` | 2×1 | Role 생성/삭제 |
+| KeystoneBasic / create_<wbr>and_<wbr>delete_<wbr>service | `[F]` | 2×1 | Service catalog 항목 생성/삭제 |
+| KeystoneBasic / create_<wbr>and_<wbr>list_<wbr>users | `[F]` | 2×1 | 사용자 생성 및 목록 조회 |
+| KeystoneBasic / create_<wbr>and_<wbr>update_<wbr>user | `[F]` | 2×1 | 사용자 변경 |
+| KeystoneBasic / create_<wbr>update_<wbr>and_<wbr>delete_<wbr>tenant | `[F]` | 2×1 | Project 생성/변경/삭제 |
+| KeystoneBasic / create_<wbr>user_<wbr>set_<wbr>enabled_<wbr>and_<wbr>delete | `[F]` | 2×1 | 사용자 활성화/비활성화 |
+| KeystoneBasic / create_<wbr>user_<wbr>update_<wbr>password | `[F]` | 2×1 | 사용자 비밀번호 변경 |
+| KeystoneBasic / get_<wbr>entities | `[F]` | 2×1 | ID로 project, 사용자, role, service 조회 |
+| NeutronNetworks / associate_<wbr>and_<wbr>dissociate_<wbr>floating_<wbr>ips | `[F]` | 2×1 | Floating IP 연결/해제 |
+| NeutronNetworks / create_<wbr>and_<wbr>bind_<wbr>ports | `[F]` | 2×1 | Port를 agent 호스트에 바인딩 |
+| NeutronNetworks / create_<wbr>and_<wbr>delete_<wbr>floating_<wbr>ips | `[P]` | 20×4 | Floating IP 생성/삭제 시간 |
+| NeutronNetworks / create_<wbr>and_<wbr>delete_<wbr>networks | `[P]` | 20×4 | Network 생성/삭제 시간 |
+| NeutronNetworks / create_<wbr>and_<wbr>delete_<wbr>ports | `[P]` | 20×4 | Port 생성/삭제 시간 |
+| NeutronNetworks / create_<wbr>and_<wbr>delete_<wbr>routers | `[P]` | 20×2 | Router 생성/삭제 시간 |
+| NeutronNetworks / create_<wbr>and_<wbr>update_<wbr>networks | `[F]` | 2×1 | Network 변경 |
+| NeutronNetworks / create_<wbr>and_<wbr>update_<wbr>ports | `[F]` | 2×1 | Port 변경 |
+| NeutronNetworks / create_<wbr>and_<wbr>update_<wbr>routers | `[F]` | 2×1 | Router 변경 |
+| NeutronNetworks / create_<wbr>and_<wbr>update_<wbr>subnets | `[F]` | 2×1 | Subnet 변경 |
+| NeutronNetworks / list_<wbr>agents | `[F]` | 2×1 | Agent 목록 조회 |
+| NeutronSecurityGroup / create_<wbr>and_<wbr>delete_<wbr>security_<wbr>group_<wbr>rule | `[F]` | 2×1 | Security group rule 생성/삭제 |
+| NeutronSecurityGroup / create_<wbr>and_<wbr>update_<wbr>security_<wbr>groups | `[F]` | 2×1 | Security group 변경 |
+| NovaAggregates / create_<wbr>and_<wbr>delete_<wbr>aggregate | `[F]` | 2×1 | Aggregate 생성/삭제 |
+| NovaAvailabilityZones / list_<wbr>availability_<wbr>zones | `[F]` | 2×1 | Availability zone 목록 조회 |
+| NovaFlavors / create_<wbr>and_<wbr>delete_<wbr>flavor | `[F]` | 2×1 | Flavor 생성/삭제 |
+| NovaFlavors / create_<wbr>flavor_<wbr>and_<wbr>add_<wbr>tenant_<wbr>access | `[F]` | 2×1 | Private flavor 접근 권한 |
+| NovaFlavors / create_<wbr>flavor_<wbr>and_<wbr>set_<wbr>keys | `[F]` | 2×1 | Flavor extra spec 설정 |
+| NovaHypervisors / list_<wbr>and_<wbr>get_<wbr>hypervisors | `[F]` | 2×1 | Hypervisor 목록 및 상세 조회 |
+| NovaHypervisors / list_<wbr>and_<wbr>get_<wbr>uptime_<wbr>hypervisors | `[F]` | 2×1 | Hypervisor uptime 조회 |
+| NovaHypervisors / list_<wbr>and_<wbr>search_<wbr>hypervisors | `[F]` | 2×1 | 호스트 이름으로 hypervisor 검색 |
+| NovaHypervisors / statistics_<wbr>hypervisors | `[F]` | 2×1 | Hypervisor 통계 조회 |
+| NovaKeypair / boot_<wbr>and_<wbr>delete_<wbr>server_<wbr>with_<wbr>keypair | `[F]` | 1×1 | Keypair로 서버 부팅 |
+| NovaKeypair / create_<wbr>and_<wbr>delete_<wbr>keypair | `[F]` | 2×1 | Keypair 생성/삭제 |
+| NovaServerGroups / create_<wbr>and_<wbr>delete_<wbr>server_<wbr>group | `[F]` | 2×1 | Server group 생성/삭제 |
+| NovaServers / boot_<wbr>and_<wbr>bounce_<wbr>server | `[F]` | 1×1 | 서버 stop/start, reboot, pause, suspend, lock, rescue, shelve |
+| NovaServers / boot_<wbr>and_<wbr>delete_<wbr>multiple_<wbr>servers | `[P]` | 5×1 | 한 번의 요청으로 여러 서버 부팅 |
+| NovaServers / boot_<wbr>and_<wbr>delete_<wbr>server | `[P]` | 20×4 | 서버 부팅/삭제 시간 (이미지 기반) |
+| NovaServers / boot_<wbr>and_<wbr>get_<wbr>console_<wbr>output | `[F]` | 1×1 | 서버 console 출력 조회 |
+| NovaServers / boot_<wbr>and_<wbr>get_<wbr>console_<wbr>url | `[F]` | 1×1 | noVNC console URL 조회 |
+| NovaServers / boot_<wbr>and_<wbr>rebuild_<wbr>server | `[F]` | 1×1 | 서버 rebuild |
+| NovaServers / boot_<wbr>and_<wbr>update_<wbr>server | `[F]` | 1×1 | 서버 이름과 설명 변경 |
+| NovaServers / boot_<wbr>server_<wbr>and_<wbr>attach_<wbr>interface | `[F]` | 1×1 | Network interface hot-plug |
+| NovaServers / boot_<wbr>server_<wbr>associate_<wbr>and_<wbr>dissociate_<wbr>floating_<wbr>ip | `[F]` | 1×1 | 서버에 floating IP 연결/해제 |
+| NovaServers / boot_<wbr>server_<wbr>attach_<wbr>created_<wbr>volume_<wbr>and_<wbr>extend | `[F]` | 1×1 | 실행 중인 서버에 연결된 volume 확장 |
+| NovaServers / boot_<wbr>server_<wbr>attach_<wbr>volume_<wbr>and_<wbr>list_<wbr>attachments | `[F]` | 1×1 | Volume 2개 연결 및 연결 목록 조회 |
+| NovaServers / boot_<wbr>server_<wbr>from_<wbr>volume_<wbr>and_<wbr>delete | `[P]` | 15×4 | 서버 부팅/삭제 시간 (volume 기반) |
+| NovaServers / boot_<wbr>server_<wbr>from_<wbr>volume_<wbr>snapshot | `[F]` | 1×1 | Volume snapshot에서 부팅 |
+| NovaServers / list_<wbr>servers | `[P]` | 100×10 | 서버 목록 조회 처리량 |
+| NovaServers / snapshot_<wbr>server | `[F]` | 1×1 | 서버 snapshot 후 그 이미지로 부팅 |
+| NovaServices / list_<wbr>services | `[F]` | 2×1 | Compute service 목록 조회 |
+| Octavia / create_<wbr>and_<wbr>delete_<wbr>loadbalancers | `[P]` | 2×1 | Load balancer 프로비저닝 시간 |
+| Octavia / create_<wbr>and_<wbr>stats_<wbr>loadbalancers | `[F]` | 1×1 | Load balancer(amphora) 생성 및 통계 조회 |
+| Octavia / create_<wbr>and_<wbr>update_<wbr>loadbalancers | `[F]` | 1×1 | Load balancer 변경 (리소스 남음, ToDo 참고) |
+| Quotas / cinder_<wbr>get | `[F]` | 2×1 | Cinder quota 조회 |
+| Quotas / cinder_<wbr>update | `[F]` | 2×1 | Cinder quota 변경 |
+| Quotas / cinder_<wbr>update_<wbr>and_<wbr>delete | `[F]` | 2×1 | Cinder quota 변경 및 초기화 |
+| Quotas / neutron_<wbr>update | `[F]` | 2×1 | Neutron quota 변경 |
+| Quotas / nova_<wbr>get | `[F]` | 2×1 | Nova quota 조회 |
+| Quotas / nova_<wbr>update | `[F]` | 2×1 | Nova quota 변경 |
+| Quotas / nova_<wbr>update_<wbr>and_<wbr>delete | `[F]` | 2×1 | Nova quota 변경 및 초기화 |
+| ReadOnlyAPI / barbican | `[P]` | 100×10 | 조회 API 부하: secret, container, order |
+| ReadOnlyAPI / cinder | `[P]` | 100×10 | 조회 API 부하: volume, snapshot, backup, type, QoS, service, zone |
+| ReadOnlyAPI / glance | `[P]` | 100×10 | 조회 API 부하: image, store |
+| ReadOnlyAPI / gnocchi | `[P]` | 100×10 | 조회 API 부하: metric, resource, type, policy, rule, status |
+| ReadOnlyAPI / heat | `[P]` | 100×10 | 조회 API 부하: stack, resource type, template version, service |
+| ReadOnlyAPI / keystone | `[P]` | 100×10 | 조회 API 부하: project, user, role, service, endpoint |
+| ReadOnlyAPI / neutron | `[P]` | 100×10 | 조회 API 부하: network, subnet, port, router, floating IP, security group·rule, agent, extension |
+| ReadOnlyAPI / nova | `[P]` | 100×10 | 조회 API 부하: server, flavor, keypair, server group, zone, hypervisor, service, aggregate |
+| ReadOnlyAPI / octavia | `[P]` | 100×10 | 조회 API 부하: load balancer, listener, pool, health monitor, amphora, provider, flavor |
+| ReadOnlyAPI / placement | `[P]` | 100×10 | 조회 API 부하: resource provider, resource class, trait |
+| VMTasks / boot_<wbr>runcommand_<wbr>delete | `[F]` | 2×1 | 부팅, floating IP, SSH, metadata service, 삭제 |
+| VMTasks / dd_<wbr>load_<wbr>test | `[P]` | 2×1 | 게스트 내부 dd 쓰기/읽기 부하 |
 <!-- workload-table:end -->

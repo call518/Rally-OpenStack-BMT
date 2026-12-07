@@ -1,5 +1,8 @@
 # AGENTS.md
 
+This file sets broad direction only. Do not add specific, rigid rules
+(formats, file details, exact procedures) to it.
+
 ## Purpose
 
 - One Rally task tests everything the target cloud can run, functional and
@@ -30,6 +33,7 @@
 
 ## Docs
 
-- Code, comments and help text in English.
+- Code, comments and help text in English by default, unless the user
+  says otherwise.
 - Keep README.md and README.ko.md equivalent, short and correct; the
   workload appendix is generated, not edited by hand.
