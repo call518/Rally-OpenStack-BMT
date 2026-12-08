@@ -225,4 +225,7 @@ __marimo__/
 rally.sqlite
 env*.yaml
 env*.yml
-#kolla-single-full.yaml.jinja
+
+# Task copies (see README); tasks/.gitkeep keeps the directory in git
+tasks/*
+!tasks/.gitkeep

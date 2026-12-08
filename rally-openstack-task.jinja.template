@@ -72,34 +72,33 @@
   ./bin/rally-task cleanup (lists them; --delete removes them). Known
   causes are in ToDo.md.
 
-  This file is kolla-single-full.yaml.jinja.template, the tracked task.
-  Copy it to kolla-single-full.yaml.jinja (tracked too: no credentials) and
-  run the copy; change values with --task-args or in the copy.
+  This file is rally-openstack-task.jinja.template, the tracked task.
+  Copy it to tasks/ (git-ignored), e.g. tasks/my-cloud.jinja, and run the
+  copy; change values with --task-args or in the copy.
 
   Run (from the repository root, venv activated):
-    rally --plugin-paths plugins task validate kolla-single-full.yaml.jinja
-    rally --plugin-paths plugins task start kolla-single-full.yaml.jinja
-    rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{"perf_times": 40, "perf_concurrency": 6}'
-    rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{"enable_heat": false, "enable_octavia": false}'
+    rally --plugin-paths plugins task validate tasks/my-cloud.jinja
+    rally --plugin-paths plugins task start tasks/my-cloud.jinja
+    rally --plugin-paths plugins task start tasks/my-cloud.jinja --task-args '{"perf_times": 40, "perf_concurrency": 6}'
+    rally --plugin-paths plugins task start tasks/my-cloud.jinja --task-args '{"enable_heat": false, "enable_octavia": false}'
   Without the plugin path, validation fails.
 #}
 {# Glance image every server boots from; also the source of volumes and
    snapshots created from an image. #}
-{% set image_name = image_name or "custom-rockylinux-9" %}
+{% set image_name = image_name or "cirros-0.6.3-x86_64" %}
 {# Nova flavor of every server the task boots. #}
-{% set flavor_name = flavor_name or "m1.mini" %}
+{% set flavor_name = flavor_name or "m1.tiny" %}
 {# Nova flavor the resize workloads resize servers to: larger than
    flavor_name, disk included. #}
 {% set resize_flavor_name = resize_flavor_name or "m1.small" %}
 {# Login user of image_name for the SSH workloads (VM data plane). #}
-{% set image_ssh_username = image_ssh_username or "rocky" %}
+{% set image_ssh_username = image_ssh_username or "cirros" %}
 {# External network the floating IP and SSH workloads take floating IPs from. #}
 {% set floating_network = floating_network or "public-external-net" %}
 {# qcow2 image the Glance workloads upload: an http(s) URL or a local file path
    on the host running Rally (~ is expanded). Every upload reads it again.
    Local file example: "~/images/cirros-0.6.3-x86_64-disk.img" #}
-{#% set glance_image_location = glance_image_location or "http://192.168.35.7/custom-qcow2-images/custom-rockylinux-9.qcow2" %#}
-{% set glance_image_location = glance_image_location or "/var/www/html/custom-qcow2-images/custom-rockylinux-9.qcow2" %}
+{% set glance_image_location = glance_image_location or "http://download.cirros-cloud.net/0.6.3/cirros-0.6.3-x86_64-disk.img" %}
 {# Heat templates of the Heat workloads. Relative to the directory Rally runs
    in: run from the repository root. #}
 {% set heat_template_dir = heat_template_dir or "templates/heat" %}
@@ -108,7 +107,7 @@
 {% set func_times = func_times or 2 %}
 {# Iterations of each [P] resource lifecycle workload (server, volume,
    network, port, floating IP, router, image, stack create/delete). #}
-{% set perf_times = perf_times or 40 %}
+{% set perf_times = perf_times or 20 %}
 {# How many of those iterations run at once. Each in-flight server boot holds
    a server: keep it within the free compute capacity (in flavor_name units)
    next to the servers already running. #}
@@ -119,21 +118,21 @@
 {% set bfv_times = bfv_times or 15 %}
 {# Iterations of each [P] API throughput workload (token, list, read-only API
    load, Barbican secret and Gnocchi metric create/delete). #}
-{% set api_times = api_times or 500 %}
+{% set api_times = api_times or 100 %}
 {# How many API throughput iterations run at once: the concurrent API load. #}
-{% set api_concurrency = api_concurrency or 50 %}
+{% set api_concurrency = api_concurrency or 10 %}
 {# Iterations of Octavia load balancer create/delete, one at a time (each
    load balancer boots an amphora). #}
 {% set lb_times = lb_times or 2 %}
 {# How many router create/delete iterations run at once (perf_times
    iterations): keep it within the project's router quota minus the existing
    routers. #}
-{% set router_concurrency = router_concurrency or 10 %}
+{% set router_concurrency = router_concurrency or 2 %}
 {# Boot requests of the multi-server boot workload, one at a time. #}
 {% set multi_boot_times = multi_boot_times or 5 %}
 {# Servers created by each of those requests: they all run at once, so keep
    it within the free compute capacity, like perf_concurrency. #}
-{% set multi_boot_count = multi_boot_count or 5 %}
+{% set multi_boot_count = multi_boot_count or 4 %}
 {# Seconds the workloads that ask the guest to shut down (server bounce,
    resize) or to release a volume (detach) wait after the guest was
    (re)started: at least the time image_name takes from ACTIVE to its login
@@ -400,7 +399,7 @@ subtasks:
             image: {name: "{{image_name}}"}
             flavor: {name: "{{flavor_name}}"}
             to_flavor: {name: "{{resize_flavor_name}}"}
-            volume_size: 10
+            volume_size: 1
             min_sleep: {{guest_boot_wait}}
             max_sleep: {{guest_boot_wait}}
         runner: {constant: {times: 1, concurrency: 1}}
@@ -542,7 +541,7 @@ subtasks:
           NovaServers.boot_server_from_volume_snapshot:
             image: {name: "{{image_name}}"}
             flavor: {name: "{{flavor_name}}"}
-            volume_size: 10
+            volume_size: 1
         runner: {constant: {times: 1, concurrency: 1}}
         contexts: {network: {}}
         sla: {failure_rate: {max: 0}}
@@ -569,7 +568,7 @@ subtasks:
           NovaServers.boot_server_from_volume_and_delete:
             image: {name: "{{image_name}}"}
             flavor: {name: "{{flavor_name}}"}
-            volume_size: 10
+            volume_size: 1
         runner: {constant: {times: {{bfv_times}}, concurrency: {{perf_concurrency}}}}
         contexts: {network: {}}
         sla: {failure_rate: {max: 0}}
@@ -624,7 +623,7 @@ subtasks:
       - description: "[F] Upload a volume to a Glance image | Volume을 Glance 이미지로 업로드"
         scenario:
           CinderVolumes.create_and_upload_volume_to_image:
-            size: 10
+            size: 1
             image: {name: "{{image_name}}"}
         runner: {constant: {times: 1, concurrency: 1}}
         sla: {failure_rate: {max: 0}}
@@ -755,7 +754,7 @@ subtasks:
       - description: "[P] Volume from image create/delete time | 이미지 기반 volume 생성/삭제 시간"
         scenario:
           CinderVolumes.create_and_delete_volume:
-            size: 10
+            size: 1
             image: {name: "{{image_name}}"}
         runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
         sla: {failure_rate: {max: 0}}

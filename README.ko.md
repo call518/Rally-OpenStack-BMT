@@ -8,7 +8,8 @@
 
 | 경로 | 용도 |
 |---|---|
-| `kolla-single-full.yaml.jinja.template` | Task (Rally task format v2, Jinja2 template). `kolla-single-full.yaml.jinja`로 복사해서 사용 |
+| `rally-openstack-task.jinja.template` | Task (Rally task format v2, Jinja2 template). `tasks/`에 복사해서 실행 |
+| `tasks/` | 테스트 구성마다 하나씩 만드는 task 사본 (git에서 제외) |
 | `templates/heat/` | Heat workload가 사용하는 Heat template |
 | `plugins/` | Custom Rally scenario: 읽기 전용 API 부하(`ReadOnlyAPI.*`), `sleep` action을 지원하는 서버 bounce(`CustomNovaServers.boot_and_bounce_server`), 게스트 부팅 후 sleep을 지원하는 서버 resize와 volume attach/detach(`CustomNovaServers.resize_server`, `resize_shutoff_server`, `boot_server_attach_created_volume_and_resize`; `CustomCinderVolumes.create_and_attach_volume`, `create_snapshot_and_attach_volume`, `create_nested_snapshots_and_attach_volume`) |
 | `bin/rally-task` | `rally task` wrapper(report)이자 잔여 리소스 cleanup 도구 ([rally-task](#rally-task), [Cleanup](#cleanup) 참고) |
@@ -18,10 +19,9 @@
 | `rally.conf.template` | Rally 설정 샘플 (database 위치) |
 | `img/` | 이 README에 쓰인 report 스크린샷 |
 
-`env.yaml`(인증 정보), `rally.sqlite`, `index.html`은 git에서 제외됩니다.
-task 사본 `kolla-single-full.yaml.jinja`는 git에서 추적되므로 인증 정보를
-넣지 마십시오. `env*.yaml` 형식의 추가 environment spec(예: `env.prod.yaml`)도
-제외됩니다.
+`env.yaml`(인증 정보), `rally.sqlite`, `index.html`, 그리고 `tasks/`의 task
+사본은 git에서 제외됩니다. `env*.yaml`
+형식의 추가 environment spec(예: `env.prod.yaml`)도 제외됩니다.
 
 ## 요구 사항
 
@@ -58,12 +58,14 @@ rally env create --name OpenStack-Kolla-Single --spec env.yaml
 rally env check
 
 # 4. Task
-cp kolla-single-full.yaml.jinja.template kolla-single-full.yaml.jinja
+cp rally-openstack-task.jinja.template tasks/my-cloud.jinja
+#    테스트 구성마다 사본 하나, 이름은 자유, 예: tasks/cirros.jinja
 ```
 
-아래 명령은 이 사본을 실행합니다. 값은 `--task-args`([Task 인자](#task-인자)
+아래 명령은 사본 `tasks/my-cloud.jinja`를 실행합니다. 다른 사본은 그 경로를
+주면 됩니다. 값은 `--task-args`([Task 인자](#task-인자)
 참고)나 사본에서 바꿉니다. 새 버전을 받은 뒤에는 사본과 template을
-비교하고(`diff kolla-single-full.yaml.jinja.template kolla-single-full.yaml.jinja`)
+비교하고(`diff rally-openstack-task.jinja.template tasks/my-cloud.jinja`)
 다시 복사하거나 병합하십시오.
 
 ## 사용법
@@ -72,9 +74,9 @@ venv를 활성화한 상태로 저장소 루트에서 실행합니다. Heat temp
 경로는 현재 디렉터리 기준 상대 경로입니다.
 
 ```bash
-rally --plugin-paths plugins task validate kolla-single-full.yaml.jinja
-rally --plugin-paths plugins task start kolla-single-full.yaml.jinja
-rally task report --out kolla-single-full.html    # 마지막 task의 report
+rally --plugin-paths plugins task validate tasks/my-cloud.jinja
+rally --plugin-paths plugins task start tasks/my-cloud.jinja
+rally task report --out tasks/my-cloud.html    # 마지막 task의 report
 ./bin/rally-task cleanup                          # 남은 리소스 확인
 ```
 
@@ -120,10 +122,10 @@ web root(기본값 `/var/www/html`, `RALLY_TASK_WEB_ROOT`로 변경 가능)에 �
 내용은 `./bin/rally-task --help`로 확인합니다.
 
 ```bash
-./bin/rally-task start kolla-single-full.yaml.jinja                # → /var/www/html/kolla-single-full-2026-12-06T15-54-48UTC.{html,json}
-./bin/rally-task start --index kolla-single-full.yaml.jinja        # 같음, 그리고 index.html → HTML 파일
-./bin/rally-task start --cleanup kolla-single-full.yaml.jinja      # 같음, 그 뒤 cleanup --delete
-./bin/rally-task start --cleanup-force kolla-single-full.yaml.jinja  # 같음, 그 뒤 cleanup-force --delete
+./bin/rally-task start tasks/my-cloud.jinja                # → /var/www/html/my-cloud-2026-12-06T15-54-48UTC.{html,json}
+./bin/rally-task start --index tasks/my-cloud.jinja        # 같음, 그리고 index.html → HTML 파일
+./bin/rally-task start --cleanup tasks/my-cloud.jinja      # 같음, 그 뒤 cleanup --delete
+./bin/rally-task start --cleanup-force tasks/my-cloud.jinja  # 같음, 그 뒤 cleanup-force --delete
 ```
 
 ### Task 인자
@@ -158,7 +160,7 @@ web root(기본값 `/var/www/html`, `RALLY_TASK_WEB_ROOT`로 변경 가능)에 �
 해당 서비스의 스위치도 따릅니다(Placement는 `enable_nova`를 따름).
 
 ```bash
-rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{"enable_heat": false, "enable_octavia": false}'
+rally --plugin-paths plugins task start tasks/my-cloud.jinja --task-args '{"enable_heat": false, "enable_octavia": false}'
 ```
 
 ## 부하
@@ -194,7 +196,7 @@ rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args
 Quota를 올린 다중 노드 클라우드 예시:
 
 ```bash
-rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{
+rally --plugin-paths plugins task start tasks/my-cloud.jinja --task-args '{
   "api_times": 500, "api_concurrency": 50,
   "perf_times": 100, "perf_concurrency": 20, "router_concurrency": 10,
   "bfv_times": 50, "multi_boot_count": 10}'

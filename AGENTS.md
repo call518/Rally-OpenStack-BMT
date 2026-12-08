@@ -8,9 +8,10 @@ This file sets broad direction only. Do not add specific, rigid rules
 - One Rally task tests everything the target cloud can run, functional and
   performance, in one run. Keep it as one task; when a scenario is excluded,
   state why in the task header.
-- The template is the shared task; users run their own copy.
-  Fix what every user needs in both, keeping the user's own values in the
-  copy. Fix what only concerns the user's run in the copy only.
+- The template is the shared task; users run their own copies of it in
+  tasks/. Apply every fix and update of the template to all copies: they
+  keep the template's form, with each copy's own values kept. Fix what only
+  concerns one run in that copy only.
 - Limits of the current test cloud are facts about that environment, not
   design goals.
 

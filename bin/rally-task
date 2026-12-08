@@ -47,8 +47,8 @@ following behavior. Run it with the venv activated, like 'rally'.
       The JSON file rebuilds the HTML report even without the Rally
       database: rally task report <file>.json --out <file>.html
         start:   <web root>/<task file name without extensions>-<time>.{{html,json}}
-                 (kolla-single-full.yaml.jinja ->
-                  kolla-single-full-2026-12-06T15-54-48UTC.html and .json)
+                 (tasks/my-cloud.jinja ->
+                  my-cloud-2026-12-06T15-54-48UTC.html and .json)
         restart, or start from stdin:
                  <web root>/task-<new task UUID>-<time>.{{html,json}}
       No report is written with --no-use or --help.
@@ -127,11 +127,11 @@ Exit code: the exit code of 'rally task'.
   --delete), not deleted, or a list/delete error was logged; 2 usage error.
 
 Examples:
-  rally-task validate kolla-single-full.yaml.jinja
-  rally-task start kolla-single-full.yaml.jinja
-  rally-task start --index kolla-single-full.yaml.jinja          # also index.html
-  rally-task start --cleanup kolla-single-full.yaml.jinja        # then cleanup --delete
-  rally-task start --cleanup-force kolla-single-full.yaml.jinja  # then cleanup-force --delete
+  rally-task validate tasks/my-cloud.jinja
+  rally-task start tasks/my-cloud.jinja
+  rally-task start --index tasks/my-cloud.jinja          # also index.html
+  rally-task start --cleanup tasks/my-cloud.jinja        # then cleanup --delete
+  rally-task start --cleanup-force tasks/my-cloud.jinja  # then cleanup-force --delete
   rally-task cleanup                   # list leftovers
   rally-task cleanup --delete          # delete them
   rally-task cleanup-force             # list, without the database check

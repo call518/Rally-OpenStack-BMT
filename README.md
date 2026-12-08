@@ -8,7 +8,8 @@ and run against a Kolla-Ansible cloud (environment `OpenStack-Kolla-Single`).
 
 | Path | Purpose |
 |---|---|
-| `kolla-single-full.yaml.jinja.template` | The task (Rally task format v2, Jinja2 template); copy it to `kolla-single-full.yaml.jinja` |
+| `rally-openstack-task.jinja.template` | The task (Rally task format v2, Jinja2 template); copy it to `tasks/` to run it |
+| `tasks/` | Your copies of the task, one per test setup (git-ignored) |
 | `templates/heat/` | Heat templates used by the Heat workloads |
 | `plugins/` | Custom Rally scenarios: the read-only API load (`ReadOnlyAPI.*`), the server bounce with a `sleep` action (`CustomNovaServers.boot_and_bounce_server`), and server resize and volume attach/detach with a sleep after the guest boots (`CustomNovaServers.resize_server`, `resize_shutoff_server`, `boot_server_attach_created_volume_and_resize`; `CustomCinderVolumes.create_and_attach_volume`, `create_snapshot_and_attach_volume`, `create_nested_snapshots_and_attach_volume`) |
 | `bin/rally-task` | Wrapper around `rally task` (reports) and the cleanup of leftovers (see [rally-task](#rally-task), [Cleanup](#cleanup)) |
@@ -18,10 +19,10 @@ and run against a Kolla-Ansible cloud (environment `OpenStack-Kolla-Single`).
 | `rally.conf.template` | Sample Rally configuration (database location) |
 | `img/` | Report screenshots used in this README |
 
-`env.yaml` (credentials), `rally.sqlite` and `index.html` are git-ignored;
-the task copy `kolla-single-full.yaml.jinja` is tracked, so keep credentials
-out of it. Additional environment specs named `env*.yaml` (e.g.
-`env.prod.yaml`) are git-ignored too.
+`env.yaml` (credentials), `rally.sqlite`, `index.html` and the task copies
+in `tasks/` are git-ignored.
+Additional environment specs named `env*.yaml` (e.g. `env.prod.yaml`) are
+git-ignored too.
 
 ## Requirements
 
@@ -58,13 +59,15 @@ rally env create --name OpenStack-Kolla-Single --spec env.yaml
 rally env check
 
 # 4. Task
-cp kolla-single-full.yaml.jinja.template kolla-single-full.yaml.jinja
+cp rally-openstack-task.jinja.template tasks/my-cloud.jinja
+#    one copy per test setup, any name, e.g. tasks/cirros.jinja
 ```
 
-The commands below run the copy. Change values with `--task-args` (see
+The commands below run the copy `tasks/my-cloud.jinja`; give another
+copy's path to run that one. Change values with `--task-args` (see
 [Task arguments](#task-arguments)) or in the copy. After pulling a new
 version, compare the copy with the template
-(`diff kolla-single-full.yaml.jinja.template kolla-single-full.yaml.jinja`)
+(`diff rally-openstack-task.jinja.template tasks/my-cloud.jinja`)
 and copy again or merge.
 
 ## Usage
@@ -73,9 +76,9 @@ Run from the repository root with the venv activated: Heat template and plugin
 paths are relative to the current directory.
 
 ```bash
-rally --plugin-paths plugins task validate kolla-single-full.yaml.jinja
-rally --plugin-paths plugins task start kolla-single-full.yaml.jinja
-rally task report --out kolla-single-full.html    # report of the last task
+rally --plugin-paths plugins task validate tasks/my-cloud.jinja
+rally --plugin-paths plugins task start tasks/my-cloud.jinja
+rally task report --out tasks/my-cloud.html    # report of the last task
 ./bin/rally-task cleanup                          # check for leftovers
 ```
 
@@ -125,10 +128,10 @@ Run it from the repository root with the venv activated, like `rally`;
 `./bin/rally-task --help` describes it.
 
 ```bash
-./bin/rally-task start kolla-single-full.yaml.jinja                # → /var/www/html/kolla-single-full-2026-12-06T15-54-48UTC.{html,json}
-./bin/rally-task start --index kolla-single-full.yaml.jinja        # same, and index.html → the HTML file
-./bin/rally-task start --cleanup kolla-single-full.yaml.jinja      # same, then cleanup --delete
-./bin/rally-task start --cleanup-force kolla-single-full.yaml.jinja  # same, then cleanup-force --delete
+./bin/rally-task start tasks/my-cloud.jinja                # → /var/www/html/my-cloud-2026-12-06T15-54-48UTC.{html,json}
+./bin/rally-task start --index tasks/my-cloud.jinja        # same, and index.html → the HTML file
+./bin/rally-task start --cleanup tasks/my-cloud.jinja      # same, then cleanup --delete
+./bin/rally-task start --cleanup-force tasks/my-cloud.jinja  # same, then cleanup-force --delete
 ```
 
 ### Task arguments
@@ -164,7 +167,7 @@ workloads also follows the switch of its service (Placement follows
 `enable_nova`).
 
 ```bash
-rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{"enable_heat": false, "enable_octavia": false}'
+rally --plugin-paths plugins task start tasks/my-cloud.jinja --task-args '{"enable_heat": false, "enable_octavia": false}'
 ```
 
 ## Load
@@ -201,7 +204,7 @@ a workload; `concurrency` is how many iterations run at once.
 Example for a multi-node cloud with raised quotas:
 
 ```bash
-rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{
+rally --plugin-paths plugins task start tasks/my-cloud.jinja --task-args '{
   "api_times": 500, "api_concurrency": 50,
   "perf_times": 100, "perf_concurrency": 20, "router_concurrency": 10,
   "bfv_times": 50, "multi_boot_count": 10}'
