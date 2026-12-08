@@ -18,8 +18,9 @@ and run against a Kolla-Ansible cloud (environment `OpenStack-Kolla-Single`).
 | `rally.conf.template` | Sample Rally configuration (database location) |
 | `img/` | Report screenshots used in this README |
 
-`env.yaml` (credentials), `rally.sqlite`, `index.html` and the local task
-copy `kolla-single-full.yaml.jinja` are git-ignored. Additional environment specs named `env*.yaml` (e.g.
+`env.yaml` (credentials), `rally.sqlite` and `index.html` are git-ignored;
+the task copy `kolla-single-full.yaml.jinja` is tracked, so keep credentials
+out of it. Additional environment specs named `env*.yaml` (e.g.
 `env.prod.yaml`) are git-ignored too.
 
 ## Requirements

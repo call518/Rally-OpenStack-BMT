@@ -1,0 +1,1177 @@
+{#
+  OpenStack-Kolla-Single: functional + performance task in one run.
+
+  Covers every service deployed in the cloud that rally-openstack 4.1.0 can
+  test: Keystone, Nova, Cinder, Neutron, Glance, Heat, Octavia, Barbican,
+  Gnocchi and quotas, plus the data plane (boot -> floating IP -> SSH ->
+  metadata -> dd load -> delete). Heat templates are in templates/heat.
+  Read-only API load for every service, Placement included, comes from the
+  custom scenarios in plugins/readonly_api.py: run Rally with
+  "--plugin-paths plugins" (see Run below).
+
+  Workload naming:
+    [F] functional: small iteration count, checks that the API path works.
+    [P] performance: more iterations and concurrency, read the duration tables.
+  Every workload's description is "[F] English | Korean" (or [P]): its type
+  and what it tests; bin/gen-workload-table copies it into the README
+  workload appendices.
+  Every workload's SLA allows no failed iteration. No duration thresholds are set:
+  add max_avg_duration / max_seconds_per_iteration after a baseline run.
+
+  Environment assumptions (rally env "OpenStack-Kolla-Single", existing users):
+    - Scenarios run as the env's existing user (admin / project admin).
+      Rally deletes only the resources it created (rally name prefix).
+    - Workloads that boot servers use the "network" context: a temporary
+      network + router to the external network per workload.
+    - Quota workloads run in a temporary project (users context), because
+      their cleanup resets quotas to the defaults.
+    - ReadOnlyAPI.* workloads call only list/show APIs as admin; they create
+      nothing.
+    - HeatStacks.create_stack_and_scale POSTs to the heat-api-cfn signed URL,
+      which must be reachable from the host running Rally.
+
+  Switches (pass in --task-args; true runs the workloads, false skips them):
+    enable_keystone, enable_token_validation, enable_nova, enable_cinder,
+    enable_neutron, enable_glance, enable_heat, enable_octavia,
+    enable_barbican, enable_gnocchi, enable_vm_data_plane, enable_quotas,
+    enable_api_read
+      One per subtask, default true. enable_api_read runs the read-only API
+      load (needs the plugin path); each of its workloads also follows the
+      switch of its service (Placement follows enable_nova).
+    enable_nova_aggregate_hosts
+      Default false. NovaAggregates.create_aggregate_add_and_remove_host and
+      create_aggregate_add_host_and_boot_server temporarily add the real
+      compute host to a test aggregate (availability zone "nova", so the
+      host's zone does not change). Running servers are not affected, but if
+      cleanup fails the host stays in the leftover aggregate. Runs only when
+      enable_nova is also true.
+  Disabling every subtask leaves an empty task, which Rally rejects.
+
+  Not covered (intentionally):
+    - Services not deployed in the current test cloud: Designate,
+      Ceilometer, Neutron BGPVPN, trunk extension, Neutron LBaaS v1/v2
+      (Octavia is used instead).
+    - Live/cold migration and resize: need two or more compute hosts; the
+      current test cloud has one.
+    - NeutronNetworks.set_and_clear_router_gateway: creates an external network.
+    - BarbicanContainers.create_and_add: leaves its secret behind.
+    - Barbican asymmetric/certificate orders: need a CA/plugin not verified here.
+    - Aodh alarms: no Rally scenario in rally-openstack 4.1.0.
+    - Scenarios that leave resources behind in rally-openstack 4.1.0:
+      Octavia.*_pools (pool delete is not awaited, so the load balancer
+      cleanup hits 409 and the LB, amphora and network stay) and
+      BarbicanOrders.create_key_and_delete (deletes the order, not the
+      generated secret, and has no cleanup context).
+
+  Cleanup: Rally cleanup failures are only logged as warnings; they do not
+  fail the task or the SLA. Check for leftovers after every run with
+  ./bin/rally-task cleanup (lists them; --delete removes them). Known
+  causes are in ToDo.md.
+
+  This file is kolla-single-full.yaml.jinja.template, the tracked task.
+  Copy it to kolla-single-full.yaml.jinja (tracked too: no credentials) and
+  run the copy; change values with --task-args or in the copy.
+
+  Run (from the repository root, venv activated):
+    rally --plugin-paths plugins task validate kolla-single-full.yaml.jinja
+    rally --plugin-paths plugins task start kolla-single-full.yaml.jinja
+    rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{"perf_times": 40, "perf_concurrency": 6}'
+    rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{"enable_heat": false, "enable_octavia": false}'
+  Without the plugin path, pass '{"enable_api_read": false}'.
+#}
+{# Glance image every server boots from; also the source of volumes and
+   snapshots created from an image. #}
+{% set image_name = image_name or "custom-rockylinux-9" %}
+{# Nova flavor of every server the task boots. #}
+{% set flavor_name = flavor_name or "m1.mini" %}
+{# Login user of image_name for the SSH workloads (VM data plane). #}
+{% set image_ssh_username = image_ssh_username or "rocky" %}
+{# External network the floating IP and SSH workloads take floating IPs from. #}
+{% set floating_network = floating_network or "public-external-net" %}
+{# qcow2 image the Glance workloads upload: an http(s) URL or a local file path
+   on the host running Rally (~ is expanded). Every upload reads it again.
+   Local file example: "~/images/cirros-0.6.3-x86_64-disk.img" #}
+{#% set glance_image_location = glance_image_location or "http://192.168.35.7/custom-qcow2-images/custom-rockylinux-9.qcow2" %#}
+{% set glance_image_location = glance_image_location or "/var/www/html/custom-qcow2-images/custom-rockylinux-9.qcow2" %}
+{# Heat templates of the Heat workloads. Relative to the directory Rally runs
+   in: run from the repository root. #}
+{% set heat_template_dir = heat_template_dir or "templates/heat" %}
+{# Iterations of each [F] workload (functional check, one at a time); some
+   [F] workloads always run once. #}
+{% set func_times = func_times or 2 %}
+{# Iterations of each [P] resource lifecycle workload (server, volume,
+   network, port, floating IP, router, image, stack create/delete). #}
+{% set perf_times = perf_times or 40 %}
+{# How many of those iterations run at once. Each in-flight server boot holds
+   a server: keep it within the free compute capacity (in flavor_name units)
+   next to the servers already running. #}
+{% set perf_concurrency = perf_concurrency or 4 %}
+{# Iterations of boot from volume (run perf_concurrency at once). It keeps
+   every volume (not deleted with its server) until the workload cleanup, so
+   bfv_times must fit the project's volume quota minus the existing volumes. #}
+{% set bfv_times = bfv_times or 15 %}
+{# Iterations of each [P] API throughput workload (token, list, read-only API
+   load, Barbican secret and Gnocchi metric create/delete). #}
+{% set api_times = api_times or 500 %}
+{# How many API throughput iterations run at once: the concurrent API load. #}
+{% set api_concurrency = api_concurrency or 50 %}
+{# Iterations of Octavia load balancer create/delete, one at a time (each
+   load balancer boots an amphora). #}
+{% set lb_times = lb_times or 2 %}
+{# How many router create/delete iterations run at once (perf_times
+   iterations): keep it within the project's router quota minus the existing
+   routers. #}
+{% set router_concurrency = router_concurrency or 10 %}
+{# Boot requests of the multi-server boot workload, one at a time. #}
+{% set multi_boot_times = multi_boot_times or 5 %}
+{# Servers created by each of those requests: they all run at once, so keep
+   it within the free compute capacity, like perf_concurrency. #}
+{% set multi_boot_count = multi_boot_count or 5 %}
+{# Switches: true runs the subtask, false skips it. They use "| default()" so
+   that an explicit false is kept. #}
+{# Keystone identity CRUD and token issue/validate. #}
+{% set enable_keystone = enable_keystone | default(true) %}
+{# Nova, Glance, Cinder, Neutron, Heat and Octavia accept a Keystone token. #}
+{% set enable_token_validation = enable_token_validation | default(true) %}
+{# Nova compute: services, flavors, server lifecycle, boot load; also the
+   Placement read-only API load. #}
+{% set enable_nova = enable_nova | default(true) %}
+{# Cinder block storage: volumes, snapshots, backups, types, QoS. #}
+{% set enable_cinder = enable_cinder | default(true) %}
+{# Neutron networking: networks, subnets, ports, routers, security groups,
+   floating IPs. #}
+{% set enable_neutron = enable_neutron | default(true) %}
+{# Glance images: upload, download, import, boot from a new image. #}
+{% set enable_glance = enable_glance | default(true) %}
+{# Heat orchestration: stack lifecycle, outputs, auto scaling. #}
+{% set enable_heat = enable_heat | default(true) %}
+{# Octavia load balancers (amphora). #}
+{% set enable_octavia = enable_octavia | default(true) %}
+{# Barbican secrets, containers and orders. #}
+{% set enable_barbican = enable_barbican | default(true) %}
+{# Gnocchi metrics, resources and archive policies. #}
+{% set enable_gnocchi = enable_gnocchi | default(true) %}
+{# Guest data plane: boot, floating IP, SSH, metadata, dd load. #}
+{% set enable_vm_data_plane = enable_vm_data_plane | default(true) %}
+{# Nova, Cinder and Neutron quota get/update/delete in a temporary project. #}
+{% set enable_quotas = enable_quotas | default(true) %}
+{# Read-only list/show API load of every enabled service (needs the plugin
+   path). #}
+{% set enable_api_read = enable_api_read | default(true) %}
+{# Aggregate workloads that add the real compute host to a test aggregate;
+   off by default (see the header). #}
+{% set enable_nova_aggregate_hosts = enable_nova_aggregate_hosts | default(false) %}
+---
+version: 2
+title: OpenStack-Kolla-Single functional and performance suite
+description: >
+  Functional [F] and performance [P] workloads for Keystone, Nova, Cinder,
+  Neutron, Glance, Heat, Octavia, Barbican, Gnocchi, quotas and the VM data
+  plane.
+subtasks:
+
+{% if enable_keystone %}
+  # ------------------------------------------------------------------ Keystone
+  - title: Keystone
+    workloads:
+      - description: "[F] User create and list | 사용자 생성 및 목록 조회"
+        scenario:
+          KeystoneBasic.create_and_list_users: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Project create/update/delete | Project 생성/변경/삭제"
+        scenario:
+          KeystoneBasic.create_update_and_delete_tenant: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Add roles to a user and list them | 사용자 role 추가 및 목록 조회"
+        scenario:
+          KeystoneBasic.create_add_and_list_user_roles: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Role create/delete | Role 생성/삭제"
+        scenario:
+          KeystoneBasic.create_and_delete_role: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] User update | 사용자 변경"
+        scenario:
+          KeystoneBasic.create_and_update_user:
+            update_user_kwargs: {enabled: false}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] User password change | 사용자 비밀번호 변경"
+        scenario:
+          KeystoneBasic.create_user_update_password: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] User enable/disable | 사용자 활성화/비활성화"
+        scenario:
+          KeystoneBasic.create_user_set_enabled_and_delete: {enabled: true}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Role assignment add/remove | Role 할당 추가/제거"
+        scenario:
+          KeystoneBasic.add_and_remove_user_role: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Service catalog entry create/delete | Service catalog 항목 생성/삭제"
+        scenario:
+          KeystoneBasic.create_and_delete_service: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Get project, user, role and service by ID | ID로 project, 사용자, role, service 조회"
+        scenario:
+          KeystoneBasic.get_entities: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] EC2 credential create/delete | EC2 credential 생성/삭제"
+        scenario:
+          KeystoneBasic.create_and_delete_ec2credential: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Keystone token issue throughput | Keystone token 발급 처리량"
+        scenario:
+          Authenticate.keystone: {}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Token issue and validate throughput | Token 발급 및 검증 처리량"
+        scenario:
+          KeystoneBasic.authenticate_user_and_validate_token: {}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_token_validation %}
+  # ------------------------------------------- Token validation per service
+  - title: Service token validation
+    workloads:
+{% for svc, label, label_ko in [("nova", "Nova", "Nova가"), ("glance", "Glance", "Glance가"),
+                                ("cinder", "Cinder", "Cinder가"), ("neutron", "Neutron", "Neutron이"),
+                                ("heat", "Heat", "Heat가"), ("octavia", "Octavia", "Octavia가")] %}
+      - description: "[F] {{label}} accepts a Keystone token | {{label_ko}} Keystone token을 수락하는지"
+        scenario:
+          Authenticate.validate_{{svc}}: {repetitions: 2}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+{% endfor %}
+{% endif %}
+
+{% if enable_nova %}
+  # ---------------------------------------------------------------------- Nova
+  - title: Nova
+    workloads:
+      - description: "[F] List compute services | Compute service 목록 조회"
+        scenario:
+          NovaServices.list_services: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] List hypervisors and show each | Hypervisor 목록 및 상세 조회"
+        scenario:
+          NovaHypervisors.list_and_get_hypervisors: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] List availability zones | Availability zone 목록 조회"
+        scenario:
+          NovaAvailabilityZones.list_availability_zones: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Flavor create/delete | Flavor 생성/삭제"
+        scenario:
+          NovaFlavors.create_and_delete_flavor: {ram: 512, vcpus: 1, disk: 1}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Keypair create/delete | Keypair 생성/삭제"
+        scenario:
+          NovaKeypair.create_and_delete_keypair: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Server group create/delete | Server group 생성/삭제"
+        scenario:
+          NovaServerGroups.create_and_delete_server_group: {policies: ["anti-affinity"]}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Aggregate create/delete | Aggregate 생성/삭제"
+        scenario:
+          NovaAggregates.create_and_delete_aggregate: {availability_zone: "nova"}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+{% if enable_nova_aggregate_hosts %}
+      - description: "[F] Add the compute host to an aggregate and remove it (enable_nova_aggregate_hosts) | Compute 호스트를 aggregate에 추가 후 제거 (enable_nova_aggregate_hosts)"
+        scenario:
+          NovaAggregates.create_aggregate_add_and_remove_host: {availability_zone: "nova"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Boot a server on a host added to a new aggregate (enable_nova_aggregate_hosts) | 새 aggregate에 추가한 호스트에 서버 부팅 (enable_nova_aggregate_hosts)"
+        scenario:
+          NovaAggregates.create_aggregate_add_host_and_boot_server:
+            image: {name: "{{image_name}}"}
+            metadata: {"aggregate_instance_extra_specs:rally_test": "true"}
+            availability_zone: "nova"
+            ram: 512
+            vcpus: 1
+            disk: 1
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+      - description: "[F] Server stop/start, reboot, pause, suspend, lock, rescue, shelve | 서버 stop/start, reboot, pause, suspend, lock, rescue, shelve"
+        scenario:
+          NovaServers.boot_and_bounce_server:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            actions:
+              - stop_start: 1
+              - soft_reboot: 1
+              - hard_reboot: 1
+              - pause_unpause: 1
+              - suspend_resume: 1
+              - lock_unlock: 1
+              - rescue_unrescue: 1
+              - shelve_unshelve: 1
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Rebuild a server | 서버 rebuild"
+        scenario:
+          NovaServers.boot_and_rebuild_server:
+            from_image: {name: "{{image_name}}"}
+            to_image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Snapshot a server and boot from it | 서버 snapshot 후 그 이미지로 부팅"
+        scenario:
+          NovaServers.snapshot_server:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Server console output | 서버 console 출력 조회"
+        scenario:
+          NovaServers.boot_and_get_console_output:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] noVNC console URL | noVNC console URL 조회"
+        scenario:
+          NovaServers.boot_and_get_console_url:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            console_type: novnc
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Floating IP associate/dissociate on a server | 서버에 floating IP 연결/해제"
+        scenario:
+          NovaServers.boot_server_associate_and_dissociate_floating_ip:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            floating_network: "{{floating_network}}"
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Attach two volumes and list attachments | Volume 2개 연결 및 연결 목록 조회"
+        scenario:
+          NovaServers.boot_server_attach_volume_and_list_attachments:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            volume_size: 1
+            volume_num: 2
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Hypervisor statistics | Hypervisor 통계 조회"
+        scenario:
+          NovaHypervisors.statistics_hypervisors: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Hypervisor uptime | Hypervisor uptime 조회"
+        scenario:
+          NovaHypervisors.list_and_get_uptime_hypervisors: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Search hypervisors by host name | 호스트 이름으로 hypervisor 검색"
+        scenario:
+          NovaHypervisors.list_and_search_hypervisors: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Flavor extra specs | Flavor extra spec 설정"
+        scenario:
+          NovaFlavors.create_flavor_and_set_keys:
+            ram: 512
+            vcpus: 1
+            disk: 1
+            extra_specs: {"hw:cpu_policy": "shared"}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Private flavor access | Private flavor 접근 권한"
+        scenario:
+          NovaFlavors.create_flavor_and_add_tenant_access: {ram: 512, vcpus: 1, disk: 1, is_public: false}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Update server name and description | 서버 이름과 설명 변경"
+        scenario:
+          NovaServers.boot_and_update_server:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            description: "rally updated"
+        runner: {constant: {times: 1, concurrency: 1}}
+        # Minimum compute API microversion that supports server descriptions.
+        # Not the cloud's version: any cloud with a higher max version accepts it.
+        contexts: {network: {}, api_versions: {nova: {version: "2.19"}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Boot a server with a keypair | Keypair로 서버 부팅"
+        scenario:
+          NovaKeypair.boot_and_delete_server_with_keypair:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Hot-plug a network interface | Network interface hot-plug"
+        scenario:
+          NovaServers.boot_server_and_attach_interface:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            subnet_cidr_start: "10.8.0.0/24"
+            # The scenario uses these three as dicts without a None check
+            # (rally-openstack 4.1.0), so they must be given, even if empty.
+            network_create_args: {}
+            subnet_create_args: {}
+            boot_server_args: {}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Extend a volume attached to a running server | 실행 중인 서버에 연결된 volume 확장"
+        scenario:
+          NovaServers.boot_server_attach_created_volume_and_extend:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            volume_size: 1
+            new_volume_size: 2
+        runner: {constant: {times: 1, concurrency: 1}}
+        # Minimum block storage API microversion that can extend an in-use
+        # volume. Not the cloud's version: any newer cloud accepts it.
+        contexts: {network: {}, api_versions: {cinder: {version: "3.42"}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Boot from a volume snapshot | Volume snapshot에서 부팅"
+        scenario:
+          NovaServers.boot_server_from_volume_snapshot:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            volume_size: 10
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Boot several servers in one request | 한 번의 요청으로 여러 서버 부팅"
+        scenario:
+          NovaServers.boot_and_delete_multiple_servers:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            count: {{multi_boot_count}}
+            auto_assign_nic: true
+        runner: {constant: {times: {{multi_boot_times}}, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Server boot/delete time (image-backed) | 서버 부팅/삭제 시간 (이미지 기반)"
+        scenario:
+          NovaServers.boot_and_delete_server:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Server boot/delete time (volume-backed) | 서버 부팅/삭제 시간 (volume 기반)"
+        scenario:
+          NovaServers.boot_server_from_volume_and_delete:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            volume_size: 10
+        runner: {constant: {times: {{bfv_times}}, concurrency: {{perf_concurrency}}}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] List servers throughput | 서버 목록 조회 처리량"
+        scenario:
+          NovaServers.list_servers: {detailed: true}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_cinder %}
+  # -------------------------------------------------------------------- Cinder
+  - title: Cinder
+    workloads:
+      - description: "[F] Volume type create/delete | Volume type 생성/삭제"
+        scenario:
+          CinderVolumeTypes.create_and_delete_volume_type: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] QoS spec create and get | QoS spec 생성 및 조회"
+        scenario:
+          CinderQos.create_and_get_qos: {consumer: both, read_iops_sec: "1000", write_iops_sec: "500"}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Extend a volume | Volume 확장"
+        scenario:
+          CinderVolumes.create_and_extend_volume: {size: 1, new_size: 2}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Update volume name and description | Volume 이름과 설명 변경"
+        scenario:
+          CinderVolumes.create_and_update_volume:
+            size: 1
+            update_volume_kwargs: {update_name: true, description: "rally updated"}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Clone a volume | Volume 복제"
+        scenario:
+          CinderVolumes.create_volume_and_clone: {size: 1}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Volume transfer create and accept | Volume transfer 생성 및 수락"
+        scenario:
+          CinderVolumes.create_and_accept_transfer: {size: 1}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Backup and restore (cinder-backup) | Backup 및 복원 (cinder-backup)"
+        scenario:
+          CinderVolumes.create_and_restore_volume_backup: {size: 1}
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Upload a volume to a Glance image | Volume을 Glance 이미지로 업로드"
+        scenario:
+          CinderVolumes.create_and_upload_volume_to_image:
+            size: 10
+            image: {name: "{{image_name}}"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Attach a volume to a server | 서버에 volume 연결"
+        scenario:
+          CinderVolumes.create_and_attach_volume:
+            size: 1
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Snapshot a volume and attach it | Volume snapshot 후 연결"
+        scenario:
+          CinderVolumes.create_snapshot_and_attach_volume:
+            size: {min: 1, max: 1}
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Snapshot create/delete | Snapshot 생성/삭제"
+        scenario:
+          CinderVolumes.create_and_delete_snapshot: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {volumes: {size: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Volume from a snapshot | Snapshot에서 volume 생성"
+        scenario:
+          CinderVolumes.create_volume_from_snapshot: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {volumes: {size: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Nested snapshots attached to a server | 중첩 snapshot을 서버에 연결"
+        scenario:
+          CinderVolumes.create_nested_snapshots_and_attach_volume:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            size: {min: 1, max: 1}
+            nested_level: 2
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Incremental backup (cinder-backup) | 증분 backup (cinder-backup)"
+        scenario:
+          CinderVolumeBackups.create_incremental_volume_backup: {size: 1}
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Read-only flag | 읽기 전용 플래그"
+        scenario:
+          CinderVolumes.create_volume_and_update_readonly_flag: {size: 1, read_only: true}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Volume metadata set/delete | Volume metadata 설정/삭제"
+        scenario:
+          CinderVolumes.modify_volume_metadata: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {volumes: {size: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Encryption type create | Encryption type 생성"
+        scenario:
+          CinderVolumeTypes.create_volume_type_and_encryption_type:
+            provider: luks
+            cipher: aes-xts-plain64
+            key_size: 256
+            control_location: front-end
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Encryption type update (LUKS) | Encryption type 변경 (LUKS)"
+        scenario:
+          CinderVolumeTypes.create_and_update_encryption_type:
+            create_provider: luks
+            create_cipher: aes-xts-plain64
+            create_key_size: 256
+            update_provider: luks
+            update_cipher: aes-xts-plain64
+            update_key_size: 512
+            update_control_location: front-end
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {volume_types: ["rally-ctx-encryption-type"]}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Private volume type access | Private volume type 접근 권한"
+        scenario:
+          CinderVolumeTypes.create_volume_type_add_and_list_type_access: {is_public: false}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Volume type extra specs | Volume type extra spec 설정"
+        scenario:
+          CinderVolumeTypes.create_and_set_volume_type_keys:
+            volume_type_key: {"rally:test": "true"}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] QoS spec key update | QoS spec 키 변경"
+        scenario:
+          CinderQos.create_and_set_qos:
+            consumer: both
+            read_iops_sec: "1000"
+            write_iops_sec: "500"
+            set_consumer: back-end
+            set_read_iops_sec: "2000"
+            set_write_iops_sec: "1000"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] QoS associate/disassociate with a volume type | QoS와 volume type 연결/해제"
+        scenario:
+          CinderQos.create_qos_associate_and_disassociate_type:
+            consumer: both
+            read_iops_sec: "1000"
+            write_iops_sec: "500"
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {volume_types: ["rally-ctx-qos-type"]}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Empty volume create/delete time | 빈 volume 생성/삭제 시간"
+        scenario:
+          CinderVolumes.create_and_delete_volume: {size: 1}
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Volume from image create/delete time | 이미지 기반 volume 생성/삭제 시간"
+        scenario:
+          CinderVolumes.create_and_delete_volume:
+            size: 10
+            image: {name: "{{image_name}}"}
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_neutron %}
+  # ------------------------------------------------------------------- Neutron
+  - title: Neutron
+    workloads:
+      - description: "[F] List agents | Agent 목록 조회"
+        scenario:
+          NeutronNetworks.list_agents: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Network update | Network 변경"
+        scenario:
+          NeutronNetworks.create_and_update_networks:
+            network_update_args: {admin_state_up: false}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Subnet update | Subnet 변경"
+        scenario:
+          NeutronNetworks.create_and_update_subnets:
+            subnet_update_args: {enable_dhcp: false}
+            subnet_cidr_start: "10.3.0.0/24"
+            subnets_per_network: 1
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Port update | Port 변경"
+        scenario:
+          NeutronNetworks.create_and_update_ports:
+            port_update_args: {admin_state_up: false}
+            ports_per_network: 1
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Router update | Router 변경"
+        scenario:
+          NeutronNetworks.create_and_update_routers:
+            router_update_args: {admin_state_up: false}
+            subnet_cidr_start: "10.4.0.0/24"
+            subnets_per_network: 1
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Security group update | Security group 변경"
+        scenario:
+          NeutronSecurityGroup.create_and_update_security_groups: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Security group rule create/delete | Security group rule 생성/삭제"
+        scenario:
+          NeutronSecurityGroup.create_and_delete_security_group_rule: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Floating IP associate/dissociate | Floating IP 연결/해제"
+        scenario:
+          NeutronNetworks.associate_and_dissociate_floating_ips:
+            floating_network: "{{floating_network}}"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Bind ports to an agent host | Port를 agent 호스트에 바인딩"
+        scenario:
+          NeutronNetworks.create_and_bind_ports: {ports_per_network: 2}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {network: {}, networking_agents: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Network create/delete time | Network 생성/삭제 시간"
+        scenario:
+          NeutronNetworks.create_and_delete_networks: {}
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Port create/delete time | Port 생성/삭제 시간"
+        scenario:
+          NeutronNetworks.create_and_delete_ports: {ports_per_network: 5}
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Router create/delete time | Router 생성/삭제 시간"
+        scenario:
+          NeutronNetworks.create_and_delete_routers:
+            subnet_cidr_start: "10.5.0.0/24"
+            subnets_per_network: 1
+        runner: {constant: {times: {{perf_times}}, concurrency: {{router_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Floating IP create/delete time | Floating IP 생성/삭제 시간"
+        scenario:
+          NeutronNetworks.create_and_delete_floating_ips:
+            floating_network: "{{floating_network}}"
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_glance %}
+  # -------------------------------------------------------------------- Glance
+  - title: Glance
+    workloads:
+      - description: "[F] Image upload and update | 이미지 업로드 및 변경"
+        scenario:
+          GlanceImages.create_and_update_image:
+            image_location: "{{glance_image_location}}"
+            container_format: bare
+            disk_format: qcow2
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Image download | 이미지 다운로드"
+        scenario:
+          GlanceImages.create_and_download_image:
+            image_location: "{{glance_image_location}}"
+            container_format: bare
+            disk_format: qcow2
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Image deactivate | 이미지 비활성화"
+        scenario:
+          GlanceImages.create_and_deactivate_image:
+            image_location: "{{glance_image_location}}"
+            container_format: bare
+            disk_format: qcow2
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Interoperable image import (glance-direct) | Interoperable image import (glance-direct)"
+        scenario:
+          GlanceImages.import_and_delete_image:
+            image_location: "{{glance_image_location}}"
+            container_format: bare
+            disk_format: qcow2
+            import_method: glance-direct
+            all_stores: false
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Upload an image and boot two servers from it | 이미지 업로드 후 서버 2대 부팅"
+        scenario:
+          GlanceImages.create_image_and_boot_instances:
+            image_location: "{{glance_image_location}}"
+            container_format: bare
+            disk_format: qcow2
+            flavor: {name: "{{flavor_name}}"}
+            number_instances: 2
+            boot_server_kwargs: {auto_assign_nic: true}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Image upload/delete time | 이미지 업로드/삭제 시간"
+        scenario:
+          GlanceImages.create_and_delete_image:
+            image_location: "{{glance_image_location}}"
+            container_format: bare
+            disk_format: qcow2
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] List images throughput | 이미지 목록 조회 처리량"
+        scenario:
+          GlanceImages.list_images: {}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_heat %}
+  # ---------------------------------------------------------------------- Heat
+  - title: Heat
+    workloads:
+      - description: "[F] Stack update | Stack 변경"
+        scenario:
+          HeatStacks.create_update_delete_stack:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+            updated_template_path: "{{heat_template_dir}}/random-strings-updated.yaml"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Stack create and list | Stack 생성 및 목록 조회"
+        scenario:
+          HeatStacks.create_and_list_stack:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Stack check | Stack check"
+        scenario:
+          HeatStacks.create_check_delete_stack:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Stack suspend and resume | Stack suspend 및 resume"
+        scenario:
+          HeatStacks.create_suspend_resume_delete_stack:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Stack snapshot and restore | Stack snapshot 및 복원"
+        scenario:
+          HeatStacks.create_snapshot_restore_delete_stack:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] List stack outputs | Stack output 목록 조회"
+        scenario:
+          HeatStacks.create_stack_and_list_output:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Show a stack output | Stack output 조회"
+        scenario:
+          HeatStacks.create_stack_and_show_output:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+            output_key: string_one
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] List resources of stacks | Stack resource 목록 조회"
+        scenario:
+          HeatStacks.list_stacks_and_resources: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {stacks: {stacks_per_tenant: 2, resources_per_stack: 3}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] List events of stacks | Stack event 목록 조회"
+        scenario:
+          HeatStacks.list_stacks_and_events: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {stacks: {stacks_per_tenant: 2, resources_per_stack: 3}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] List stack outputs (output API) | Stack output 목록 조회 (output API)"
+        scenario:
+          HeatStacks.create_stack_and_list_output_via_API:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Show a stack output (output API) | Stack output 조회 (output API)"
+        scenario:
+          HeatStacks.create_stack_and_show_output_via_API:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+            output_key: string_one
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Stack with network, server and attached volume | Network, 서버, 연결된 volume이 있는 stack"
+        scenario:
+          HeatStacks.create_and_delete_stack:
+            template_path: "{{heat_template_dir}}/server-with-volume.yaml"
+            parameters:
+              image: "{{image_name}}"
+              flavor: "{{flavor_name}}"
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Auto scaling: scale up via policy webhook | Auto scaling: policy webhook으로 scale up"
+        scenario:
+          HeatStacks.create_stack_and_scale:
+            template_path: "{{heat_template_dir}}/autoscaling.yaml"
+            output_key: scale_up_url
+            delta: 1
+            parameters:
+              image: "{{image_name}}"
+              flavor: "{{flavor_name}}"
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Auto scaling: scale down via policy webhook | Auto scaling: policy webhook으로 scale down"
+        scenario:
+          HeatStacks.create_stack_and_scale:
+            template_path: "{{heat_template_dir}}/autoscaling.yaml"
+            output_key: scale_down_url
+            delta: -1
+            parameters:
+              image: "{{image_name}}"
+              flavor: "{{flavor_name}}"
+              desired_capacity: 2
+        runner: {constant: {times: 1, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Stack create/delete time (no cloud resources) | Stack 생성/삭제 시간 (클라우드 리소스 없음)"
+        scenario:
+          HeatStacks.create_and_delete_stack:
+            template_path: "{{heat_template_dir}}/random-strings.yaml"
+        runner: {constant: {times: {{perf_times}}, concurrency: {{perf_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_octavia %}
+  # ------------------------------------------------------------------- Octavia
+  - title: Octavia
+    workloads:
+      - description: "[F] Load balancer (amphora) create and stats | Load balancer(amphora) 생성 및 통계 조회"
+        scenario:
+          Octavia.create_and_stats_loadbalancers: {}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Load balancer update (leaves resources, see ToDo) | Load balancer 변경 (리소스 남음, ToDo 참고)"
+        scenario:
+          Octavia.create_and_update_loadbalancers: {}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Load balancer provisioning time | Load balancer 프로비저닝 시간"
+        scenario:
+          Octavia.create_and_delete_loadbalancers: {}
+        runner: {constant: {times: {{lb_times}}, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_barbican %}
+  # ------------------------------------------------------------------ Barbican
+  - title: Barbican
+    workloads:
+      - description: "[F] Secret create and get | Secret 생성 및 조회"
+        scenario:
+          BarbicanSecrets.create_and_get: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Symmetric key secret create/delete | 대칭 키 secret 생성/삭제"
+        scenario:
+          BarbicanSecrets.create_symmetric_and_delete:
+            payload: rally_data
+            algorithm: aes
+            bit_length: 256
+            mode: cbc
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Generic container create/delete | Generic container 생성/삭제"
+        scenario:
+          BarbicanContainers.create_and_delete: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] RSA container create/delete | RSA container 생성/삭제"
+        scenario:
+          BarbicanContainers.create_rsa_and_delete: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Certificate container create/delete | Certificate container 생성/삭제"
+        scenario:
+          BarbicanContainers.create_certificate_and_delete: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Secret create and list | Secret 생성 및 목록 조회"
+        scenario:
+          BarbicanSecrets.create_and_list: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] List containers | Container 목록 조회"
+        scenario:
+          BarbicanContainers.list: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] List orders | Order 목록 조회"
+        scenario:
+          BarbicanOrders.list: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Secret create/delete throughput | Secret 생성/삭제 처리량"
+        scenario:
+          BarbicanSecrets.create_and_delete: {}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_gnocchi %}
+  # ------------------------------------------------------------------- Gnocchi
+  - title: Gnocchi
+    workloads:
+      - description: "[F] Measurement processing status | 측정값 처리 상태 조회"
+        scenario:
+          Gnocchi.get_status: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] List aggregation methods | 집계 방식 목록 조회"
+        scenario:
+          Gnocchi.list_capabilities: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Archive policy create/delete | Archive policy 생성/삭제"
+        scenario:
+          GnocchiArchivePolicy.create_delete_archive_policy:
+            definition:
+              - {granularity: "0:00:01", timespan: "1:00:00"}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Resource type create/delete | Resource type 생성/삭제"
+        scenario:
+          GnocchiResourceType.create_delete_resource_type:
+            attributes:
+              foo: {required: false, type: string}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Resource create/delete | Resource 생성/삭제"
+        scenario:
+          GnocchiResource.create_delete_resource: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Archive policy rule create/delete | Archive policy rule 생성/삭제"
+        scenario:
+          GnocchiArchivePolicyRule.create_delete_archive_policy_rule:
+            metric_pattern: "rally_*"
+            archive_policy_name: low
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] Metric create/delete throughput | Metric 생성/삭제 처리량"
+        scenario:
+          GnocchiMetric.create_delete_metric: {}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_vm_data_plane %}
+  # ------------------------------------------------------------- VM data plane
+  - title: VM data plane
+    workloads:
+      - description: "[F] Boot, floating IP, SSH, metadata service, delete | 부팅, floating IP, SSH, metadata service, 삭제"
+        scenario:
+          VMTasks.boot_runcommand_delete:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            username: "{{image_ssh_username}}"
+            floating_network: "{{floating_network}}"
+            force_delete: false
+            command:
+              interpreter: /bin/sh
+              script_inline: |
+                set -e
+                ip -4 -o addr show scope global | grep inet
+                curl -sf --max-time 10 http://169.254.169.254/openstack/latest/meta_data.json >/dev/null
+                echo metadata-ok
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[P] dd write/read load inside the guest | 게스트 내부 dd 쓰기/읽기 부하"
+        scenario:
+          VMTasks.dd_load_test:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            username: "{{image_ssh_username}}"
+            floating_network: "{{floating_network}}"
+            force_delete: false
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_quotas %}
+  # -------------------------------------------------------------------- Quotas
+  # Quota scenarios update the quotas of the context project and their cleanup
+  # resets them to the defaults, so they run in a temporary project and user
+  # created by the users context, never in the env's existing project.
+  - title: Quotas
+    workloads:
+      - description: "[F] Get Nova quotas | Nova quota 조회"
+        scenario:
+          Quotas.nova_get: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {users: {tenants: 1, users_per_tenant: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Update Nova quotas | Nova quota 변경"
+        scenario:
+          Quotas.nova_update: {max_quota: 1024}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {users: {tenants: 1, users_per_tenant: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Update and reset Nova quotas | Nova quota 변경 및 초기화"
+        scenario:
+          Quotas.nova_update_and_delete: {max_quota: 1024}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {users: {tenants: 1, users_per_tenant: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Get Cinder quotas | Cinder quota 조회"
+        scenario:
+          Quotas.cinder_get: {}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {users: {tenants: 1, users_per_tenant: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Update Cinder quotas | Cinder quota 변경"
+        scenario:
+          Quotas.cinder_update: {max_quota: 1024}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {users: {tenants: 1, users_per_tenant: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Update and reset Cinder quotas | Cinder quota 변경 및 초기화"
+        scenario:
+          Quotas.cinder_update_and_delete: {max_quota: 1024}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {users: {tenants: 1, users_per_tenant: 1}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Update Neutron quotas | Neutron quota 변경"
+        scenario:
+          Quotas.neutron_update: {max_quota: 1024}
+        runner: {constant: {times: {{func_times}}, concurrency: 1}}
+        contexts: {users: {tenants: 1, users_per_tenant: 1}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+
+{% if enable_api_read %}
+  # ------------------------------------------------------- Read-only API load
+  # Custom scenarios from plugins/readonly_api.py (rally --plugin-paths
+  # plugins). Each iteration calls only list/show APIs of one service; every
+  # call is an atomic action in the report's Details tab.
+  - title: Read-only API load
+    workloads:
+{% for svc, on, reads, reads_ko in [
+    ("keystone", enable_keystone, "projects, users, roles, services, endpoints", "project, user, role, service, endpoint"),
+    ("nova", enable_nova, "servers, flavors, keypairs, server groups, zones, hypervisors, services, aggregates", "server, flavor, keypair, server group, zone, hypervisor, service, aggregate"),
+    ("placement", enable_nova, "resource providers, resource classes, traits", "resource provider, resource class, trait"),
+    ("cinder", enable_cinder, "volumes, snapshots, backups, types, QoS, services, zones", "volume, snapshot, backup, type, QoS, service, zone"),
+    ("neutron", enable_neutron, "networks, subnets, ports, routers, floating IPs, security groups and rules, agents, extensions", "network, subnet, port, router, floating IP, security group·rule, agent, extension"),
+    ("glance", enable_glance, "images, stores", "image, store"),
+    ("heat", enable_heat, "stacks, resource types, template versions, services", "stack, resource type, template version, service"),
+    ("octavia", enable_octavia, "load balancers, listeners, pools, health monitors, amphorae, providers, flavors", "load balancer, listener, pool, health monitor, amphora, provider, flavor"),
+    ("barbican", enable_barbican, "secrets, containers, orders", "secret, container, order"),
+    ("gnocchi", enable_gnocchi, "metrics, resources, types, policies, rules, status", "metric, resource, type, policy, rule, status")] %}
+{% if on %}
+      - description: "[P] Read API load: {{reads}} | 조회 API 부하: {{reads_ko}}"
+        scenario:
+          ReadOnlyAPI.{{svc}}: {}
+        runner: {constant: {times: {{api_times}}, concurrency: {{api_concurrency}}}}
+        sla: {failure_rate: {max: 0}}
+{% endif %}
+{% endfor %}
+{% endif %}

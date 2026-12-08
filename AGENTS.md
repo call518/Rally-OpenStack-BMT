@@ -8,7 +8,7 @@ This file sets broad direction only. Do not add specific, rigid rules
 - One Rally task tests everything the target cloud can run, functional and
   performance, in one run. Keep it as one task; when a scenario is excluded,
   state why in the task header.
-- The tracked file is a template; users run their own git-ignored copy.
+- The template is the shared task; users run their own copy.
   Fix what every user needs in both, keeping the user's own values in the
   copy. Fix what only concerns the user's run in the copy only.
 - Limits of the current test cloud are facts about that environment, not

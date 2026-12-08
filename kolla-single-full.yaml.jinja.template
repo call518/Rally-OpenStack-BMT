@@ -69,8 +69,8 @@
   causes are in ToDo.md.
 
   This file is kolla-single-full.yaml.jinja.template, the tracked task.
-  Copy it to kolla-single-full.yaml.jinja (git-ignored) and run the copy;
-  change values with --task-args or in the copy.
+  Copy it to kolla-single-full.yaml.jinja (tracked too: no credentials) and
+  run the copy; change values with --task-args or in the copy.
 
   Run (from the repository root, venv activated):
     rally --plugin-paths plugins task validate kolla-single-full.yaml.jinja

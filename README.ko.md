@@ -18,8 +18,9 @@
 | `rally.conf.template` | Rally 설정 샘플 (database 위치) |
 | `img/` | 이 README에 쓰인 report 스크린샷 |
 
-`env.yaml`(인증 정보), `rally.sqlite`, `index.html`, 로컬 task 사본
-`kolla-single-full.yaml.jinja`는 git에서 제외됩니다. `env*.yaml` 형식의 추가 environment spec(예: `env.prod.yaml`)도
+`env.yaml`(인증 정보), `rally.sqlite`, `index.html`은 git에서 제외됩니다.
+task 사본 `kolla-single-full.yaml.jinja`는 git에서 추적되므로 인증 정보를
+넣지 마십시오. `env*.yaml` 형식의 추가 environment spec(예: `env.prod.yaml`)도
 제외됩니다.
 
 ## 요구 사항

@@ -222,8 +222,7 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-index.html
 rally.sqlite
 env*.yaml
 env*.yml
-kolla-single-full.yaml.jinja
+#kolla-single-full.yaml.jinja
