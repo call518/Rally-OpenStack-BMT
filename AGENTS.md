@@ -34,6 +34,6 @@ This file sets broad direction only. Do not add specific, rigid rules
 ## Docs
 
 - Code, comments and help text in English by default, unless the user
-  says otherwise.
+  says otherwise. Commit messages in English only, without a translation.
 - Keep README.md and README.ko.md equivalent, short and correct; the
   workload appendix is generated, not edited by hand.

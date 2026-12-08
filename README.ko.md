@@ -10,7 +10,7 @@
 |---|---|
 | `kolla-single-full.yaml.jinja.template` | Task (Rally task format v2, Jinja2 template). `kolla-single-full.yaml.jinja`로 복사해서 사용 |
 | `templates/heat/` | Heat workload가 사용하는 Heat template |
-| `plugins/` | 읽기 전용 API 부하용 custom Rally scenario (`ReadOnlyAPI.*`) |
+| `plugins/` | Custom Rally scenario: 읽기 전용 API 부하(`ReadOnlyAPI.*`), `sleep` action을 지원하는 서버 bounce(`CustomNovaServers.boot_and_bounce_server`), 게스트 부팅 후 sleep을 지원하는 서버 resize와 volume attach/detach(`CustomNovaServers.resize_server`, `resize_shutoff_server`, `boot_server_attach_created_volume_and_resize`; `CustomCinderVolumes.create_and_attach_volume`, `create_snapshot_and_attach_volume`, `create_nested_snapshots_and_attach_volume`) |
 | `bin/rally-task` | `rally task` wrapper(report)이자 잔여 리소스 cleanup 도구 ([rally-task](#rally-task), [Cleanup](#cleanup) 참고) |
 | `bin/gen-workload-table` | Task에서 [workload 부록](#부록-workload-목록)을 생성 |
 | `ToDo.md`, `ToDo.ko.md` | Task의 미해결 항목 |
@@ -83,8 +83,7 @@ rally task report --out kolla-single-full.html    # 마지막 task의 report
 
 `--plugin-paths plugins`는 `plugins/`의 custom scenario를 불러옵니다(환경 변수
 `RALLY_PLUGIN_PATHS=plugins`도 같음). 이 옵션이 없으면 검증이 "There is no
-Scenario plugin `ReadOnlyAPI.keystone`" 오류로 실패합니다. Plugin 없이 실행하려면
-`--task-args '{"enable_api_read": false}'`를 전달합니다.
+Scenario plugin `ReadOnlyAPI.keystone`" 오류로 실패합니다.
 
 `rally task start`는 성공 시 0, SLA 실패 시 2를 반환합니다.
 `rally task report`는 UUID를 생략하면 마지막으로 시작한 task를 사용합니다. 다른
@@ -135,9 +134,11 @@ web root(기본값 `/var/www/html`, `RALLY_TASK_WEB_ROOT`로 변경 가능)에 �
 |---|---|---|
 | `image_name` | `cirros-0.6.3-x86_64` | 서버 이미지 |
 | `flavor_name` | `m1.tiny` | 서버 flavor |
+| `resize_flavor_name` | `m1.small` | Resize workload가 서버를 바꿀 flavor. 디스크를 포함해 `flavor_name`보다 커야 함 |
 | `image_ssh_username` | `cirros` | 이미지의 SSH 사용자 |
 | `floating_network` | `public-external-net` | 외부 네트워크 |
 | `glance_image_location` | CirrOS 0.6.3 다운로드 URL | Glance workload가 업로드하는 qcow2 이미지: http(s) URL 또는 Rally 실행 호스트의 로컬 파일 경로 |
+| `guest_boot_wait` | `60` | 서버 bounce, resize, volume detach workload가 stop, soft reboot, rescue, shelve, resize, volume detach 전에 게스트 부팅을 기다리는 시간(초). 이미지가 ACTIVE부터 로그인 프롬프트까지 걸리는 시간 이상 |
 
 부하 관련 인자는 [부하](#부하)를 참고하십시오.
 
@@ -168,7 +169,7 @@ rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args
 
 | 구분 | 인자 (기본값) | Workload | Workload별 부하 |
 |---|---|---|---|
-| 기능 `[F]` | `func_times` (2) | 85개 (그 외 30개는 1회 고정) | `func_times`회, 1개씩 |
+| 기능 `[F]` | `func_times` (2) | 85개 (그 외 34개는 1회 고정) | `func_times`회, 1개씩 |
 | API 처리량 `[P]` | `api_times` (100), `api_concurrency` (10) | Keystone token 발급 및 검증, Nova·Glance 목록 조회, Barbican secret·Gnocchi metric 생성/삭제 (6개); Keystone, Nova, Placement, Cinder, Neutron, Glance, Heat, Octavia, Barbican, Gnocchi 읽기 전용 API 부하 (10개) | 100회, 동시 10개 |
 | 리소스 생애주기 `[P]` | `perf_times` (20), `perf_concurrency` (4) | 서버 부팅, volume 생성(빈 volume, 이미지 기반), network, port, floating IP, 이미지 업로드, Heat stack (8개) | 20회, 동시 4개 |
 | | `router_concurrency` (2) | Router 생성/삭제 | `perf_times`회, 동시 2개 |
@@ -254,7 +255,7 @@ Baseline이 생기면 workload의 `sla`에 소요 시간 기준(`max_avg_duratio
 
 ## 테스트 범위
 
-기본 144개 workload: Keystone, Nova, Cinder, Neutron, Glance, Heat, Octavia,
+기본 148개 workload: Keystone, Nova, Cinder, Neutron, Glance, Heat, Octavia,
 Barbican, Gnocchi, quota, VM data plane(부팅, floating IP, SSH, metadata, dd 부하).
 `[F]` workload는 기능 동작을 확인하고, `[P]` workload는 소요 시간을 측정합니다.
 모든 workload의 SLA는 `failure_rate: max 0`입니다.
@@ -271,8 +272,9 @@ context가 만든 데이터 조회)을 합니다.
 
 제외 항목:
 
-- Live/cold migration, resize: compute 호스트가 2대 이상 필요하며, 현재 테스트
-  클라우드는 1대.
+- Live/cold migration: compute 호스트가 2대 이상 필요하며, 현재 테스트
+  클라우드는 1대. Resize는 Nova의 `allow_resize_to_same_host`가 켜져 있을 때만
+  호스트 1대에서 실행됨.
 - 현재 테스트 클라우드에 배포되지 않은 서비스: Designate, Ceilometer, Neutron
   BGPVPN, trunk extension, Neutron LBaaS.
 - Aodh alarm: rally-openstack 4.1.0에 Rally scenario가 없음.
@@ -346,7 +348,7 @@ pre-commit run --all-files  # 선택: 첫 실행 시 hook을 내려받아 빌드
 
 ## 부록: Workload 목록
 
-기본 task 인자 기준 144개 workload이며, report의 Task overview와 같은
+기본 task 인자 기준 148개 workload이며, report의 Task overview와 같은
 순서입니다. Category는 report 왼쪽 메뉴의 항목이고, `-2`는 같은 scenario의 두
 번째 workload입니다. 부하는 반복 횟수 × 동시 실행 수입니다. `[F]`는 기능 동작을
 확인하고, `[P]`는 소요 시간을 측정합니다. 기본값이 꺼진 스위치
@@ -395,7 +397,6 @@ Task를 바꾼 뒤에는 다음과 같이 갱신합니다(venv 활성화 상태)
 | CinderVolumeTypes / create_<wbr>volume_<wbr>type_<wbr>add_<wbr>and_<wbr>list_<wbr>type_<wbr>access | `[F]` | 2×1 | Private volume type 접근 권한 |
 | CinderVolumeTypes / create_<wbr>volume_<wbr>type_<wbr>and_<wbr>encryption_<wbr>type | `[F]` | 2×1 | Encryption type 생성 |
 | CinderVolumes / create_<wbr>and_<wbr>accept_<wbr>transfer | `[F]` | 2×1 | Volume transfer 생성 및 수락 |
-| CinderVolumes / create_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | 서버에 volume 연결 |
 | CinderVolumes / create_<wbr>and_<wbr>delete_<wbr>snapshot | `[F]` | 2×1 | Snapshot 생성/삭제 |
 | CinderVolumes / create_<wbr>and_<wbr>delete_<wbr>volume | `[P]` | 20×4 | 빈 volume 생성/삭제 시간 |
 | CinderVolumes / create_<wbr>and_<wbr>delete_<wbr>volume-2 | `[P]` | 20×4 | 이미지 기반 volume 생성/삭제 시간 |
@@ -403,12 +404,17 @@ Task를 바꾼 뒤에는 다음과 같이 갱신합니다(venv 활성화 상태)
 | CinderVolumes / create_<wbr>and_<wbr>restore_<wbr>volume_<wbr>backup | `[F]` | 1×1 | Backup 및 복원 (cinder-backup) |
 | CinderVolumes / create_<wbr>and_<wbr>update_<wbr>volume | `[F]` | 2×1 | Volume 이름과 설명 변경 |
 | CinderVolumes / create_<wbr>and_<wbr>upload_<wbr>volume_<wbr>to_<wbr>image | `[F]` | 1×1 | Volume을 Glance 이미지로 업로드 |
-| CinderVolumes / create_<wbr>nested_<wbr>snapshots_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | 중첩 snapshot을 서버에 연결 |
-| CinderVolumes / create_<wbr>snapshot_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | Volume snapshot 후 연결 |
 | CinderVolumes / create_<wbr>volume_<wbr>and_<wbr>clone | `[F]` | 2×1 | Volume 복제 |
 | CinderVolumes / create_<wbr>volume_<wbr>and_<wbr>update_<wbr>readonly_<wbr>flag | `[F]` | 2×1 | 읽기 전용 플래그 |
 | CinderVolumes / create_<wbr>volume_<wbr>from_<wbr>snapshot | `[F]` | 2×1 | Snapshot에서 volume 생성 |
 | CinderVolumes / modify_<wbr>volume_<wbr>metadata | `[F]` | 2×1 | Volume metadata 설정/삭제 |
+| CustomCinderVolumes / create_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | 서버에 volume 연결 |
+| CustomCinderVolumes / create_<wbr>nested_<wbr>snapshots_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | 중첩 snapshot을 서버에 연결 |
+| CustomCinderVolumes / create_<wbr>snapshot_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | Volume snapshot 후 연결 |
+| CustomNovaServers / boot_<wbr>and_<wbr>bounce_<wbr>server | `[F]` | 1×1 | 서버 stop/start, reboot, pause, suspend, lock, rescue, shelve |
+| CustomNovaServers / boot_<wbr>server_<wbr>attach_<wbr>created_<wbr>volume_<wbr>and_<wbr>resize | `[F]` | 1×1 | Volume을 연결한 서버 resize 후 confirm |
+| CustomNovaServers / resize_<wbr>server | `[F]` | 1×1 | 실행 중인 서버 resize 후 confirm |
+| CustomNovaServers / resize_<wbr>shutoff_<wbr>server | `[F]` | 1×1 | 정지한 서버 resize 후 confirm |
 | GlanceImages / create_<wbr>and_<wbr>deactivate_<wbr>image | `[F]` | 1×1 | 이미지 비활성화 |
 | GlanceImages / create_<wbr>and_<wbr>delete_<wbr>image | `[P]` | 20×4 | 이미지 업로드/삭제 시간 |
 | GlanceImages / create_<wbr>and_<wbr>download_<wbr>image | `[F]` | 1×1 | 이미지 다운로드 |
@@ -475,7 +481,6 @@ Task를 바꾼 뒤에는 다음과 같이 갱신합니다(venv 활성화 상태)
 | NovaKeypair / boot_<wbr>and_<wbr>delete_<wbr>server_<wbr>with_<wbr>keypair | `[F]` | 1×1 | Keypair로 서버 부팅 |
 | NovaKeypair / create_<wbr>and_<wbr>delete_<wbr>keypair | `[F]` | 2×1 | Keypair 생성/삭제 |
 | NovaServerGroups / create_<wbr>and_<wbr>delete_<wbr>server_<wbr>group | `[F]` | 2×1 | Server group 생성/삭제 |
-| NovaServers / boot_<wbr>and_<wbr>bounce_<wbr>server | `[F]` | 1×1 | 서버 stop/start, reboot, pause, suspend, lock, rescue, shelve |
 | NovaServers / boot_<wbr>and_<wbr>delete_<wbr>multiple_<wbr>servers | `[P]` | 5×1 | 한 번의 요청으로 여러 서버 부팅 |
 | NovaServers / boot_<wbr>and_<wbr>delete_<wbr>server | `[P]` | 20×4 | 서버 부팅/삭제 시간 (이미지 기반) |
 | NovaServers / boot_<wbr>and_<wbr>get_<wbr>console_<wbr>output | `[F]` | 1×1 | 서버 console 출력 조회 |
@@ -487,6 +492,7 @@ Task를 바꾼 뒤에는 다음과 같이 갱신합니다(venv 활성화 상태)
 | NovaServers / boot_<wbr>server_<wbr>attach_<wbr>created_<wbr>volume_<wbr>and_<wbr>extend | `[F]` | 1×1 | 실행 중인 서버에 연결된 volume 확장 |
 | NovaServers / boot_<wbr>server_<wbr>attach_<wbr>volume_<wbr>and_<wbr>list_<wbr>attachments | `[F]` | 1×1 | Volume 2개 연결 및 연결 목록 조회 |
 | NovaServers / boot_<wbr>server_<wbr>from_<wbr>volume_<wbr>and_<wbr>delete | `[P]` | 15×4 | 서버 부팅/삭제 시간 (volume 기반) |
+| NovaServers / boot_<wbr>server_<wbr>from_<wbr>volume_<wbr>and_<wbr>resize | `[F]` | 1×1 | Volume 기반 서버 resize 후 confirm |
 | NovaServers / boot_<wbr>server_<wbr>from_<wbr>volume_<wbr>snapshot | `[F]` | 1×1 | Volume snapshot에서 부팅 |
 | NovaServers / list_<wbr>servers | `[P]` | 100×10 | 서버 목록 조회 처리량 |
 | NovaServers / snapshot_<wbr>server | `[F]` | 1×1 | 서버 snapshot 후 그 이미지로 부팅 |

@@ -6,7 +6,10 @@
   Gnocchi and quotas, plus the data plane (boot -> floating IP -> SSH ->
   metadata -> dd load -> delete). Heat templates are in templates/heat.
   Read-only API load for every service, Placement included, comes from the
-  custom scenarios in plugins/readonly_api.py: run Rally with
+  custom scenarios in plugins/readonly_api.py, the server bounce
+  workload's "sleep" action from plugins/bounce_sleep.py, and the sleeps
+  after guest boot of the resize and volume attach workloads from
+  plugins/resize_sleep.py and plugins/attach_sleep.py: run Rally with
   "--plugin-paths plugins" (see Run below).
 
   Workload naming:
@@ -51,8 +54,9 @@
     - Services not deployed in the current test cloud: Designate,
       Ceilometer, Neutron BGPVPN, trunk extension, Neutron LBaaS v1/v2
       (Octavia is used instead).
-    - Live/cold migration and resize: need two or more compute hosts; the
-      current test cloud has one.
+    - Live/cold migration: needs two or more compute hosts; the current
+      test cloud has one. Resize runs on one host only with Nova's
+      allow_resize_to_same_host enabled.
     - NeutronNetworks.set_and_clear_router_gateway: creates an external network.
     - BarbicanContainers.create_and_add: leaves its secret behind.
     - Barbican asymmetric/certificate orders: need a CA/plugin not verified here.
@@ -77,13 +81,16 @@
     rally --plugin-paths plugins task start kolla-single-full.yaml.jinja
     rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{"perf_times": 40, "perf_concurrency": 6}'
     rally --plugin-paths plugins task start kolla-single-full.yaml.jinja --task-args '{"enable_heat": false, "enable_octavia": false}'
-  Without the plugin path, pass '{"enable_api_read": false}'.
+  Without the plugin path, validation fails.
 #}
 {# Glance image every server boots from; also the source of volumes and
    snapshots created from an image. #}
 {% set image_name = image_name or "cirros-0.6.3-x86_64" %}
 {# Nova flavor of every server the task boots. #}
 {% set flavor_name = flavor_name or "m1.tiny" %}
+{# Nova flavor the resize workloads resize servers to: larger than
+   flavor_name, disk included. #}
+{% set resize_flavor_name = resize_flavor_name or "m1.small" %}
 {# Login user of image_name for the SSH workloads (VM data plane). #}
 {% set image_ssh_username = image_ssh_username or "cirros" %}
 {# External network the floating IP and SSH workloads take floating IPs from. #}
@@ -126,6 +133,13 @@
 {# Servers created by each of those requests: they all run at once, so keep
    it within the free compute capacity, like perf_concurrency. #}
 {% set multi_boot_count = multi_boot_count or 4 %}
+{# Seconds the workloads that ask the guest to shut down (server bounce,
+   resize) or to release a volume (detach) wait after the guest was
+   (re)started: at least the time image_name takes from ACTIVE to its login
+   prompt. #}
+{% set guest_boot_wait = guest_boot_wait or 60 %}
+
+
 {# Switches: true runs the subtask, false skips it. They use "| default()" so
    that an explicit false is kept. #}
 {# Keystone identity CRUD and token issue/validate. #}
@@ -160,6 +174,8 @@
 {# Aggregate workloads that add the real compute host to a test aggregate;
    off by default (see the header). #}
 {% set enable_nova_aggregate_hosts = enable_nova_aggregate_hosts | default(false) %}
+
+
 ---
 version: 2
 title: OpenStack-Kolla-Single functional and performance suite
@@ -316,18 +332,76 @@ subtasks:
 {% endif %}
       - description: "[F] Server stop/start, reboot, pause, suspend, lock, rescue, shelve | 서버 stop/start, reboot, pause, suspend, lock, rescue, shelve"
         scenario:
-          NovaServers.boot_and_bounce_server:
+          # A guest still booting misses a shutdown request, so a sleep
+          # follows every action that (re)starts the guest when the next
+          # action asks it to shut down (plugins/bounce_sleep.py).
+          CustomNovaServers.boot_and_bounce_server:
             image: {name: "{{image_name}}"}
             flavor: {name: "{{flavor_name}}"}
             actions:
+              - sleep: {{guest_boot_wait}}
               - stop_start: 1
+              - sleep: {{guest_boot_wait}}
               - soft_reboot: 1
               - hard_reboot: 1
               - pause_unpause: 1
               - suspend_resume: 1
               - lock_unlock: 1
+              - sleep: {{guest_boot_wait}}
               - rescue_unrescue: 1
+              - sleep: {{guest_boot_wait}}
               - shelve_unshelve: 1
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Resize a running server and confirm | 실행 중인 서버 resize 후 confirm"
+        scenario:
+          # Sleeps after boot so a guest still booting does not miss the
+          # shutdown request of the resize (plugins/resize_sleep.py).
+          CustomNovaServers.resize_server:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            to_flavor: {name: "{{resize_flavor_name}}"}
+            min_sleep: {{guest_boot_wait}}
+            max_sleep: {{guest_boot_wait}}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Resize a stopped server and confirm | 정지한 서버 resize 후 confirm"
+        scenario:
+          # Sleeps after boot, before the stop (plugins/resize_sleep.py).
+          CustomNovaServers.resize_shutoff_server:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            to_flavor: {name: "{{resize_flavor_name}}"}
+            min_sleep: {{guest_boot_wait}}
+            max_sleep: {{guest_boot_wait}}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Resize a server with an attached volume and confirm | Volume을 연결한 서버 resize 후 confirm"
+        scenario:
+          # Sleeps before the resize and again before the detach, after the
+          # resize restarted the guest (plugins/resize_sleep.py).
+          CustomNovaServers.boot_server_attach_created_volume_and_resize:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            to_flavor: {name: "{{resize_flavor_name}}"}
+            volume_size: 1
+            min_sleep: {{guest_boot_wait}}
+            max_sleep: {{guest_boot_wait}}
+        runner: {constant: {times: 1, concurrency: 1}}
+        contexts: {network: {}}
+        sla: {failure_rate: {max: 0}}
+      - description: "[F] Resize a volume-backed server and confirm | Volume 기반 서버 resize 후 confirm"
+        scenario:
+          NovaServers.boot_server_from_volume_and_resize:
+            image: {name: "{{image_name}}"}
+            flavor: {name: "{{flavor_name}}"}
+            to_flavor: {name: "{{resize_flavor_name}}"}
+            volume_size: 1
+            min_sleep: {{guest_boot_wait}}
+            max_sleep: {{guest_boot_wait}}
         runner: {constant: {times: 1, concurrency: 1}}
         contexts: {network: {}}
         sla: {failure_rate: {max: 0}}
@@ -448,11 +522,15 @@ subtasks:
         sla: {failure_rate: {max: 0}}
       - description: "[F] Extend a volume attached to a running server | 실행 중인 서버에 연결된 volume 확장"
         scenario:
+          # Sleeps between attach and detach so a guest still booting does
+          # not miss the detach request.
           NovaServers.boot_server_attach_created_volume_and_extend:
             image: {name: "{{image_name}}"}
             flavor: {name: "{{flavor_name}}"}
             volume_size: 1
             new_volume_size: 2
+            min_sleep: {{guest_boot_wait}}
+            max_sleep: {{guest_boot_wait}}
         runner: {constant: {times: 1, concurrency: 1}}
         # Minimum block storage API microversion that can extend an in-use
         # volume. Not the cloud's version: any newer cloud accepts it.
@@ -551,19 +629,26 @@ subtasks:
         sla: {failure_rate: {max: 0}}
       - description: "[F] Attach a volume to a server | 서버에 volume 연결"
         scenario:
-          CinderVolumes.create_and_attach_volume:
+          # Sleeps after boot so a guest still booting does not miss the
+          # detach request (plugins/attach_sleep.py).
+          CustomCinderVolumes.create_and_attach_volume:
             size: 1
             image: {name: "{{image_name}}"}
             flavor: {name: "{{flavor_name}}"}
+            min_sleep: {{guest_boot_wait}}
+            max_sleep: {{guest_boot_wait}}
         runner: {constant: {times: 1, concurrency: 1}}
         contexts: {network: {}}
         sla: {failure_rate: {max: 0}}
       - description: "[F] Snapshot a volume and attach it | Volume snapshot 후 연결"
         scenario:
-          CinderVolumes.create_snapshot_and_attach_volume:
+          # Sleeps after boot, like create_and_attach_volume above.
+          CustomCinderVolumes.create_snapshot_and_attach_volume:
             size: {min: 1, max: 1}
             image: {name: "{{image_name}}"}
             flavor: {name: "{{flavor_name}}"}
+            min_sleep: {{guest_boot_wait}}
+            max_sleep: {{guest_boot_wait}}
         runner: {constant: {times: 1, concurrency: 1}}
         contexts: {network: {}}
         sla: {failure_rate: {max: 0}}
@@ -581,11 +666,14 @@ subtasks:
         sla: {failure_rate: {max: 0}}
       - description: "[F] Nested snapshots attached to a server | 중첩 snapshot을 서버에 연결"
         scenario:
-          CinderVolumes.create_nested_snapshots_and_attach_volume:
+          # Sleeps after boot, like create_and_attach_volume above.
+          CustomCinderVolumes.create_nested_snapshots_and_attach_volume:
             image: {name: "{{image_name}}"}
             flavor: {name: "{{flavor_name}}"}
             size: {min: 1, max: 1}
             nested_level: 2
+            min_sleep: {{guest_boot_wait}}
+            max_sleep: {{guest_boot_wait}}
         runner: {constant: {times: 1, concurrency: 1}}
         contexts: {network: {}}
         sla: {failure_rate: {max: 0}}

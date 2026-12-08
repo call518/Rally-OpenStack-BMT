@@ -10,7 +10,7 @@ and run against a Kolla-Ansible cloud (environment `OpenStack-Kolla-Single`).
 |---|---|
 | `kolla-single-full.yaml.jinja.template` | The task (Rally task format v2, Jinja2 template); copy it to `kolla-single-full.yaml.jinja` |
 | `templates/heat/` | Heat templates used by the Heat workloads |
-| `plugins/` | Custom Rally scenarios for the read-only API load (`ReadOnlyAPI.*`) |
+| `plugins/` | Custom Rally scenarios: the read-only API load (`ReadOnlyAPI.*`), the server bounce with a `sleep` action (`CustomNovaServers.boot_and_bounce_server`), and server resize and volume attach/detach with a sleep after the guest boots (`CustomNovaServers.resize_server`, `resize_shutoff_server`, `boot_server_attach_created_volume_and_resize`; `CustomCinderVolumes.create_and_attach_volume`, `create_snapshot_and_attach_volume`, `create_nested_snapshots_and_attach_volume`) |
 | `bin/rally-task` | Wrapper around `rally task` (reports) and the cleanup of leftovers (see [rally-task](#rally-task), [Cleanup](#cleanup)) |
 | `bin/gen-workload-table` | Generates the [workload appendix](#appendix-workloads) from the task |
 | `ToDo.md`, `ToDo.ko.md` | Open issues of the task |
@@ -84,8 +84,7 @@ rally task report --out kolla-single-full.html    # report of the last task
 
 `--plugin-paths plugins` loads the custom scenarios in `plugins/` (the
 environment variable `RALLY_PLUGIN_PATHS=plugins` does the same). Without it,
-validation fails with "There is no Scenario plugin `ReadOnlyAPI.keystone`";
-to run without the plugins, pass `--task-args '{"enable_api_read": false}'`.
+validation fails with "There is no Scenario plugin `ReadOnlyAPI.keystone`".
 
 `rally task start` exits with 0 on success and 2 on an SLA failure.
 `rally task report` without a UUID uses the last started task; for another
@@ -140,9 +139,11 @@ Pass with `--task-args '{"name": value, ...}'`.
 |---|---|---|
 | `image_name` | `cirros-0.6.3-x86_64` | Image for servers |
 | `flavor_name` | `m1.tiny` | Flavor for servers |
+| `resize_flavor_name` | `m1.small` | Flavor the resize workloads resize servers to; larger than `flavor_name`, disk included |
 | `image_ssh_username` | `cirros` | SSH user of the image |
 | `floating_network` | `public-external-net` | External network |
 | `glance_image_location` | CirrOS 0.6.3 download URL | qcow2 image the Glance workloads upload: an http(s) URL or a local file path on the host running Rally |
+| `guest_boot_wait` | `60` | Seconds the server bounce, resize and volume detach workloads wait for the guest to boot before a stop, soft reboot, rescue, shelve, resize or volume detach; at least the time the image takes from ACTIVE to its login prompt |
 
 Load arguments are described in [Load](#load).
 
@@ -175,7 +176,7 @@ a workload; `concurrency` is how many iterations run at once.
 
 | Group | Arguments (default) | Workloads | Load per workload |
 |---|---|---|---|
-| Functional `[F]` | `func_times` (2) | 85 workloads (30 more fixed at 1) | `func_times` iterations, 1 at a time |
+| Functional `[F]` | `func_times` (2) | 85 workloads (34 more fixed at 1) | `func_times` iterations, 1 at a time |
 | API throughput `[P]` | `api_times` (100), `api_concurrency` (10) | Keystone token issue and validate, Nova and Glance list, Barbican secret and Gnocchi metric create/delete (6); read-only API load of Keystone, Nova, Placement, Cinder, Neutron, Glance, Heat, Octavia, Barbican, Gnocchi (10) | 100 iterations, 10 at a time |
 | Resource lifecycle `[P]` | `perf_times` (20), `perf_concurrency` (4) | Server boot, volume create (empty, from image), network, port, floating IP, image upload, Heat stack (8) | 20 iterations, 4 at a time |
 | | `router_concurrency` (2) | Router create/delete | `perf_times` iterations, 2 at a time |
@@ -263,7 +264,7 @@ of each failed iteration.
 
 ## Coverage
 
-144 workloads by default: Keystone, Nova, Cinder, Neutron, Glance, Heat,
+148 workloads by default: Keystone, Nova, Cinder, Neutron, Glance, Heat,
 Octavia, Barbican, Gnocchi, quotas, and the VM data plane (boot, floating IP,
 SSH, metadata, dd load). `[F]` workloads check that features work; `[P]`
 workloads measure duration. Every workload has the SLA `failure_rate: max 0`.
@@ -280,8 +281,9 @@ list (show each item, search, data created by a context).
 
 Not covered:
 
-- Live/cold migration and resize: need two or more compute hosts; the current
-  test cloud has one.
+- Live/cold migration: needs two or more compute hosts; the current test cloud
+  has one. Resize runs on one host only with Nova's `allow_resize_to_same_host`
+  enabled.
 - Services not deployed in the current test cloud: Designate, Ceilometer,
   Neutron BGPVPN, trunk extension, Neutron LBaaS.
 - Aodh alarms: no Rally scenario in rally-openstack 4.1.0.
@@ -356,7 +358,7 @@ pre-commit run --all-files  # optional: first run downloads and builds the hook
 
 ## Appendix: Workloads
 
-The 144 workloads of the default task arguments, in the order of the
+The 148 workloads of the default task arguments, in the order of the
 report's Task overview. Category is the report's left menu; `-2` marks the
 second workload of the same scenario. Load is iterations × concurrency.
 `[F]` checks that a feature works; `[P]` measures duration. Workloads behind
@@ -406,7 +408,6 @@ After changing the task, update it (venv activated):
 | CinderVolumeTypes / create_<wbr>volume_<wbr>type_<wbr>add_<wbr>and_<wbr>list_<wbr>type_<wbr>access | `[F]` | 2×1 | Private volume type access |
 | CinderVolumeTypes / create_<wbr>volume_<wbr>type_<wbr>and_<wbr>encryption_<wbr>type | `[F]` | 2×1 | Encryption type create |
 | CinderVolumes / create_<wbr>and_<wbr>accept_<wbr>transfer | `[F]` | 2×1 | Volume transfer create and accept |
-| CinderVolumes / create_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | Attach a volume to a server |
 | CinderVolumes / create_<wbr>and_<wbr>delete_<wbr>snapshot | `[F]` | 2×1 | Snapshot create/delete |
 | CinderVolumes / create_<wbr>and_<wbr>delete_<wbr>volume | `[P]` | 20×4 | Empty volume create/delete time |
 | CinderVolumes / create_<wbr>and_<wbr>delete_<wbr>volume-2 | `[P]` | 20×4 | Volume from image create/delete time |
@@ -414,12 +415,17 @@ After changing the task, update it (venv activated):
 | CinderVolumes / create_<wbr>and_<wbr>restore_<wbr>volume_<wbr>backup | `[F]` | 1×1 | Backup and restore (cinder-backup) |
 | CinderVolumes / create_<wbr>and_<wbr>update_<wbr>volume | `[F]` | 2×1 | Update volume name and description |
 | CinderVolumes / create_<wbr>and_<wbr>upload_<wbr>volume_<wbr>to_<wbr>image | `[F]` | 1×1 | Upload a volume to a Glance image |
-| CinderVolumes / create_<wbr>nested_<wbr>snapshots_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | Nested snapshots attached to a server |
-| CinderVolumes / create_<wbr>snapshot_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | Snapshot a volume and attach it |
 | CinderVolumes / create_<wbr>volume_<wbr>and_<wbr>clone | `[F]` | 2×1 | Clone a volume |
 | CinderVolumes / create_<wbr>volume_<wbr>and_<wbr>update_<wbr>readonly_<wbr>flag | `[F]` | 2×1 | Read-only flag |
 | CinderVolumes / create_<wbr>volume_<wbr>from_<wbr>snapshot | `[F]` | 2×1 | Volume from a snapshot |
 | CinderVolumes / modify_<wbr>volume_<wbr>metadata | `[F]` | 2×1 | Volume metadata set/delete |
+| CustomCinderVolumes / create_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | Attach a volume to a server |
+| CustomCinderVolumes / create_<wbr>nested_<wbr>snapshots_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | Nested snapshots attached to a server |
+| CustomCinderVolumes / create_<wbr>snapshot_<wbr>and_<wbr>attach_<wbr>volume | `[F]` | 1×1 | Snapshot a volume and attach it |
+| CustomNovaServers / boot_<wbr>and_<wbr>bounce_<wbr>server | `[F]` | 1×1 | Server stop/start, reboot, pause, suspend, lock, rescue, shelve |
+| CustomNovaServers / boot_<wbr>server_<wbr>attach_<wbr>created_<wbr>volume_<wbr>and_<wbr>resize | `[F]` | 1×1 | Resize a server with an attached volume and confirm |
+| CustomNovaServers / resize_<wbr>server | `[F]` | 1×1 | Resize a running server and confirm |
+| CustomNovaServers / resize_<wbr>shutoff_<wbr>server | `[F]` | 1×1 | Resize a stopped server and confirm |
 | GlanceImages / create_<wbr>and_<wbr>deactivate_<wbr>image | `[F]` | 1×1 | Image deactivate |
 | GlanceImages / create_<wbr>and_<wbr>delete_<wbr>image | `[P]` | 20×4 | Image upload/delete time |
 | GlanceImages / create_<wbr>and_<wbr>download_<wbr>image | `[F]` | 1×1 | Image download |
@@ -486,7 +492,6 @@ After changing the task, update it (venv activated):
 | NovaKeypair / boot_<wbr>and_<wbr>delete_<wbr>server_<wbr>with_<wbr>keypair | `[F]` | 1×1 | Boot a server with a keypair |
 | NovaKeypair / create_<wbr>and_<wbr>delete_<wbr>keypair | `[F]` | 2×1 | Keypair create/delete |
 | NovaServerGroups / create_<wbr>and_<wbr>delete_<wbr>server_<wbr>group | `[F]` | 2×1 | Server group create/delete |
-| NovaServers / boot_<wbr>and_<wbr>bounce_<wbr>server | `[F]` | 1×1 | Server stop/start, reboot, pause, suspend, lock, rescue, shelve |
 | NovaServers / boot_<wbr>and_<wbr>delete_<wbr>multiple_<wbr>servers | `[P]` | 5×1 | Boot several servers in one request |
 | NovaServers / boot_<wbr>and_<wbr>delete_<wbr>server | `[P]` | 20×4 | Server boot/delete time (image-backed) |
 | NovaServers / boot_<wbr>and_<wbr>get_<wbr>console_<wbr>output | `[F]` | 1×1 | Server console output |
@@ -498,6 +503,7 @@ After changing the task, update it (venv activated):
 | NovaServers / boot_<wbr>server_<wbr>attach_<wbr>created_<wbr>volume_<wbr>and_<wbr>extend | `[F]` | 1×1 | Extend a volume attached to a running server |
 | NovaServers / boot_<wbr>server_<wbr>attach_<wbr>volume_<wbr>and_<wbr>list_<wbr>attachments | `[F]` | 1×1 | Attach two volumes and list attachments |
 | NovaServers / boot_<wbr>server_<wbr>from_<wbr>volume_<wbr>and_<wbr>delete | `[P]` | 15×4 | Server boot/delete time (volume-backed) |
+| NovaServers / boot_<wbr>server_<wbr>from_<wbr>volume_<wbr>and_<wbr>resize | `[F]` | 1×1 | Resize a volume-backed server and confirm |
 | NovaServers / boot_<wbr>server_<wbr>from_<wbr>volume_<wbr>snapshot | `[F]` | 1×1 | Boot from a volume snapshot |
 | NovaServers / list_<wbr>servers | `[P]` | 100×10 | List servers throughput |
 | NovaServers / snapshot_<wbr>server | `[F]` | 1×1 | Snapshot a server and boot from it |
