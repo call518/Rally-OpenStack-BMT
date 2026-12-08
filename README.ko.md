@@ -8,7 +8,7 @@
 
 | 경로 | 용도 |
 |---|---|
-| `rally-openstack-task.jinja.template` | Task (Rally task format v2, Jinja2 template). `tasks/`에 복사해서 실행 |
+| `rally-openstack-task.template.jinja` | Task (Rally task format v2, Jinja2 template). `tasks/`에 복사해서 실행 |
 | `tasks/` | 테스트 구성마다 하나씩 만드는 task 사본 (git에서 제외) |
 | `templates/heat/` | Heat workload가 사용하는 Heat template |
 | `plugins/` | Custom Rally scenario: 읽기 전용 API 부하(`ReadOnlyAPI.*`), `sleep` action을 지원하는 서버 bounce(`CustomNovaServers.boot_and_bounce_server`), 게스트 부팅 후 sleep을 지원하는 서버 resize와 volume attach/detach(`CustomNovaServers.resize_server`, `resize_shutoff_server`, `boot_server_attach_created_volume_and_resize`; `CustomCinderVolumes.create_and_attach_volume`, `create_snapshot_and_attach_volume`, `create_nested_snapshots_and_attach_volume`) |
@@ -58,14 +58,14 @@ rally env create --name OpenStack-Kolla-Single --spec env.yaml
 rally env check
 
 # 4. Task
-cp rally-openstack-task.jinja.template tasks/my-cloud.jinja
+cp rally-openstack-task.template.jinja tasks/my-cloud.jinja
 #    테스트 구성마다 사본 하나, 이름은 자유, 예: tasks/cirros.jinja
 ```
 
 아래 명령은 사본 `tasks/my-cloud.jinja`를 실행합니다. 다른 사본은 그 경로를
 주면 됩니다. 값은 `--task-args`([Task 인자](#task-인자)
 참고)나 사본에서 바꿉니다. 새 버전을 받은 뒤에는 사본과 template을
-비교하고(`diff rally-openstack-task.jinja.template tasks/my-cloud.jinja`)
+비교하고(`diff rally-openstack-task.template.jinja tasks/my-cloud.jinja`)
 다시 복사하거나 병합하십시오.
 
 ## 사용법

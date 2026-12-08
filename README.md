@@ -8,7 +8,7 @@ and run against a Kolla-Ansible cloud (environment `OpenStack-Kolla-Single`).
 
 | Path | Purpose |
 |---|---|
-| `rally-openstack-task.jinja.template` | The task (Rally task format v2, Jinja2 template); copy it to `tasks/` to run it |
+| `rally-openstack-task.template.jinja` | The task (Rally task format v2, Jinja2 template); copy it to `tasks/` to run it |
 | `tasks/` | Your copies of the task, one per test setup (git-ignored) |
 | `templates/heat/` | Heat templates used by the Heat workloads |
 | `plugins/` | Custom Rally scenarios: the read-only API load (`ReadOnlyAPI.*`), the server bounce with a `sleep` action (`CustomNovaServers.boot_and_bounce_server`), and server resize and volume attach/detach with a sleep after the guest boots (`CustomNovaServers.resize_server`, `resize_shutoff_server`, `boot_server_attach_created_volume_and_resize`; `CustomCinderVolumes.create_and_attach_volume`, `create_snapshot_and_attach_volume`, `create_nested_snapshots_and_attach_volume`) |
@@ -59,7 +59,7 @@ rally env create --name OpenStack-Kolla-Single --spec env.yaml
 rally env check
 
 # 4. Task
-cp rally-openstack-task.jinja.template tasks/my-cloud.jinja
+cp rally-openstack-task.template.jinja tasks/my-cloud.jinja
 #    one copy per test setup, any name, e.g. tasks/cirros.jinja
 ```
 
@@ -67,7 +67,7 @@ The commands below run the copy `tasks/my-cloud.jinja`; give another
 copy's path to run that one. Change values with `--task-args` (see
 [Task arguments](#task-arguments)) or in the copy. After pulling a new
 version, compare the copy with the template
-(`diff rally-openstack-task.jinja.template tasks/my-cloud.jinja`)
+(`diff rally-openstack-task.template.jinja tasks/my-cloud.jinja`)
 and copy again or merge.
 
 ## Usage
