@@ -120,7 +120,7 @@
    load, Barbican secret and Gnocchi metric create/delete). #}
 {% set api_times = api_times or 100 %}
 {# How many API throughput iterations run at once: the concurrent API load. #}
-{% set api_concurrency = api_concurrency or 10 %}
+{% set api_concurrency = api_concurrency or 8 %}
 {# Iterations of Octavia load balancer create/delete, one at a time (each
    load balancer boots an amphora). #}
 {% set lb_times = lb_times or 2 %}
