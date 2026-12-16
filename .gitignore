@@ -229,3 +229,5 @@ env*.yml
 # Task copies (see README); tasks/.gitkeep keeps the directory in git
 tasks/*
 !tasks/.gitkeep
+!tasks/kolla-single-full.cirros.jinja
+!tasks/kolla-single-full.rockylinux-9.jinja
